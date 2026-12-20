@@ -32,7 +32,7 @@ curl.exe --noproxy '*' --fail http://127.0.0.1:8080/health
 
 ~~~powershell
 $server = "http://127.0.0.1:8000"
-$body = @{ mode="static"; project="shop-demo"; preview=$true } | ConvertTo-Json
+$body = @{ mode="static"; project="agent_platform/static"; preview=$true } | ConvertTo-Json
 $job = Invoke-RestMethod -Method Post -Uri "$server/api/v2/tasks" -ContentType "application/json" -Body $body
 Invoke-RestMethod "$server/api/v2/tasks/$($job.id)"
 Start-Process "$server$($job.view)"
@@ -72,11 +72,11 @@ Start-Process "$server$($job.view)"
 | GET | `/api/v1/jobs/{job_id}` | 查询状态、验收结论和报告链接 |
 | GET | `/api/v1/jobs/{job_id}/reports/{role}` | 下载该任务登记的 JSON 或 Markdown |
 
-任务支持 `run_file`、`static_scan`、`app_check`、`full_check` 和 `render_report`。如任务已执行完且验收有失败，响应会同时显示 `status=finished` 和 `outcome=failed`。正常重启后，排队任务继续执行，先前尚在运行的任务标记为 `interrupted`。
+以下请求使用[本地注册的项目](projects.md) `portal`。任务支持 `run_file`、`static_scan`、`app_check`、`full_check` 和 `render_report`。如任务已执行完且验收有失败，响应会同时显示 `status=finished` 和 `outcome=failed`。正常重启后，排队任务继续执行，先前尚在运行的任务标记为 `interrupted`。
 
 ~~~powershell
 $server = "http://127.0.0.1:8000"
-$request = @{ operation = "app_check"; path = "node-demo" } | ConvertTo-Json
+$request = @{ operation = "app_check"; path = "portal" } | ConvertTo-Json
 $job = Invoke-RestMethod -Method Post -Uri "$server/api/v1/jobs" -ContentType "application/json" -Body $request
 Invoke-RestMethod "$server/api/v1/jobs/$($job.id)"
 ~~~
@@ -102,7 +102,6 @@ Invoke-RestMethod "$server/api/v1/jobs/$($job.id)"
 | `agent_platform/llm/` | 静态审查、视觉模型客户端和自然语言工具路由 |
 | `agent_platform/workflows/` | 单版本验收、双 SHA 比较、请求分派、联合审查、本地单进程任务队列 |
 | `agent_platform/persistence/`、`integrations/` | SQLite 任务存储、归档校验、摘要版本和 GitHub App |
-| `projects/` | 注册项目、独立用例和可选测试数据 |
-| `shop_demo/`、`projects/node-demo/app/` | Python 商店与 Node.js 状态页示例 |
+| `projects/` | 本地创建的项目配置、源码、独立用例和可选测试数据，默认不提交 |
 
 兼容入口的生成文件归入 `reports/browser/`、`reports/static/`、`reports/full/`、`reports/runs/` 和 `reports/regression/`。沙箱会话记录保存在 `sandbox_sessions/`，资源和命令事件写入 `sandbox_observations.jsonl`。路径默认值集中在 `agent_platform/paths.py`。

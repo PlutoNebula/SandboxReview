@@ -4,7 +4,34 @@
 
 ## 接入自己的 Web 项目
 
-先从 [Node 状态页配置](../projects/node-demo/project.json) 和 [固定用例](../projects/node-demo/tests/browser.json) 开始。把配置放在 `projects/<id>/project.json`，其中 `id` 与目录名相同。源码目录和命令都由本地配置指定。请先在隔离环境中检查安装与启动命令，再接入第三方仓库。
+将被测项目的 Git 仓库放在 `projects/portal/repository/`，在相邻的 `projects/portal/project.json` 中写入配置。`portal` 可以换成其他项目 ID，需与目录名一致。以下配置适用于由 Python 提供静态页面的项目，假设仓库根目录包含 `index.html` 和项目说明 `README.md`。请按应用实际情况修改启动命令、地址和可用镜像。
+
+~~~json
+{
+  "id": "portal",
+  "name": "项目门户",
+  "repository": "projects/portal/repository",
+  "image": "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/playwright@sha256:eaa19eb83afdb52b5216b699acdc23946cddffc29f2baefc5c52d7ebd952ed2d",
+  "runtime": "python",
+  "browser_url": "http://127.0.0.1:3000",
+  "services": [
+    {
+      "id": "web",
+      "argv": ["python3", "-m", "http.server", "3000", "--bind", "127.0.0.1"],
+      "ready": "http://127.0.0.1:3000/"
+    }
+  ]
+}
+~~~
+
+在 SandboxReview 根目录运行以下命令。第一条列出已注册项目，第二条预览静态审查范围。
+
+~~~powershell
+uv run --locked compare_projects.py projects
+uv run --locked file_agent.py check portal --mode static --preview
+~~~
+
+根目录下的 `projects/` 已加入 Git 忽略规则。请在本机维护项目配置和用例，运行前检查安装与启动命令。
 
 1. 在 `projects/<id>/project.json` 声明工作区相对源码路径和镜像摘要。镜像提供 Python 3、Playwright、Chromium 及对应项目运行时。`setup` 可以填写 `uv sync --locked` 或 `npm ci` 等命令的参数数组。使用自定义虚拟环境时，可以在 `observe` 声明用于读取实际版本和安装清单的命令。
 2. 在 `services` 填写服务的命令、源码相对工作目录、等待秒数和带端口的本地 HTTP 健康检查 URL。主机可用 `127.0.0.1` 或 `localhost`，需与前端实际请求使用的主机名一致。浏览器按配置中的协议、主机名和端口匹配请求。单版本可读取工作目录或 Git HEAD，双版本输入本地仓库的完整 SHA。后端、前端和浏览器位于各自版本的同一个沙箱。
@@ -13,14 +40,24 @@
 
 `source` 默认值为 `working_tree`，单版本验收读取工作区。`git` 读取仓库 HEAD。`compare` 和 `push` 需要两个完整的提交 SHA，分别通过 Git 导出源码。每个版本内，浏览器、前端和后端共用回环网络。两个版本可以使用相同端口。
 
-## 支持的示例
+## 添加固定用例
 
-| 项目 ID | 源码 | 可直接运行的检查 |
-| --- | --- | --- |
-| `shop-demo` | [前端与后端](../shop_demo/) | 固定用例、视觉验收、联合审查 |
-| `node-demo` | [Node.js 状态页](../projects/node-demo/app/) | 固定用例和视觉验收 |
-| `shop-regression` | `seed-shop` 创建的独立 Git 仓库 | 固定用例、双提交回归、Push 增量 |
-| `neofish` | 需另行克隆的外部仓库 | 视觉验收、联合审查、Push 共用计划 |
+使用 `compare` 或 `run --no-ai` 前，在项目配置顶层增加 `"suite": "tests/browser.json"`，将用例写入 `projects/portal/tests/browser.json`。以下格式检查页面的主标题。请把选择器和预期文字换成应用真实的断言。
+
+~~~json
+{
+  "cases": [{
+    "id": "home",
+    "title": "首页标题",
+    "steps": [
+      {"id": "open", "action": "goto", "target": "/"},
+      {"id": "heading", "action": "text", "target": "h1", "value": "项目门户"}
+    ]
+  }]
+}
+~~~
+
+[项目和用例字段定义](../agent_platform/projects/config.py) · [对比两个提交](../README.md#双版本验收)
 
 ## 配置模型
 
@@ -28,29 +65,17 @@
 
 ~~~powershell
 uv run --locked file_agent.py set-deepseek-key
-uv run --locked file_agent.py check shop-demo --mode combined --headless --goal "checkout=核对结算金额和结算后购物车清空"
+uv run --locked file_agent.py check portal --mode combined --headless --goal "home=确认首页标题与项目说明一致"
 ~~~
 
 - 切换其他视觉服务时，设置 `VISION_API_URL`（Chat Completions 完整地址）、`VISION_MODEL` 和 `VISION_API_KEY`。独立服务须支持 JPEG 数据 URL 和文本 JSON。仅在地址完全匹配 `https://api.deepseek.com/chat/completions` 时自动复用 DeepSeek 密钥。交互式终端可隐藏输入远端视觉密钥，仅本次使用。模型服务返回 401 或 403 时可以重新输入一次。本机回环服务可免密。远端地址须使用 HTTPS。
 - 命令行逐步输出帧名、操作、目标控件和简短目的。打开 `summary.md` 可按步骤查看截图和程序核验结果，`single/artifacts/browser.json` 包含动作前后的帧名和请求状态。
 - 静态审查使用 `DEEPSEEK_API_KEY` 或 `uv run --locked file_agent.py set-deepseek-key` 保存的凭据。沙箱使用 `OPEN_SANDBOX_API_KEY` 或本机 OpenSandbox 配置。两类模型服务可以独立运行。
-- 命令行 `app-check` 与 `full-check` 先读取本次静态审查结果，再启动动态验收。省略项目时按 `default: true` 选择，当前为 `shop-demo`。可以传项目 ID、配置路径、已注册的仓库目录或说明文件路径。HTTP 的 `full_check` 运行两阶段，`app_check`、CLI 的 `--dynamic-only` 和 `compare_projects.py run` 只运行动态验收。后台任务不会读取终端。需要交互时保留 `needs_input` 证据。
-- 静态审查按工作树选取代码分块提交给 DeepSeek。运行 `scan shop_demo --preview` 可预览范围。静态阶段失败时，视觉模型可使用已完成的发现、项目说明和页面继续，汇总标明缺口。视觉模型不可用时不会把固定脚本结果充作视觉验收。
+- 命令行 `app-check` 与 `full-check` 先读取本次静态审查结果，再启动动态验收。仅注册一个项目时可以省略项目名。注册多个项目时，可为其中一个设置 `default: true`。可以传项目 ID、配置路径、已注册的仓库目录或说明文件路径。HTTP 的 `full_check` 运行两阶段，`app_check`、CLI 的 `--dynamic-only` 和 `compare_projects.py run` 只运行动态验收。后台任务不会读取终端。需要交互时保留 `needs_input` 证据。
+- 静态审查按工作树选取代码分块提交给 DeepSeek。运行 `scan projects/portal/repository --preview` 可预览范围。静态阶段失败时，视觉模型可使用已完成的发现、项目说明和页面继续，汇总标明缺口。视觉模型不可用时不会把固定脚本结果充作视觉验收。
 - 视觉模型会收到项目说明、最多 12 条功能相关静态发现、浏览器截图、当前页面文字、控件、部分请求路径与状态和错误摘要。汇总模型会收到选取的文字证据。只使用合成数据。输入框截图有遮罩，页面其他位置或图片中仍可能显示敏感信息。不要使用真实账号、生产数据或生产凭据。
 
-可重复指定 `--goal "ID=目标"`，ID 需唯一。`check` 与后台任务采用无头模式。旧命令 `app-check`、`full-check` 在交互式终端中可询问用户，加 `--headless` 可禁用询问。`--no-summary-ai` 只停用文字摘要。要完全避免模型调用，可用固定用例命令 `compare_projects.py run node-demo --no-ai`。
-
-## 可选的 NeoFish 示例
-
-本仓库只含 [项目配置](../projects/neofish/project.json)。请在根目录克隆示例，已有本地副本时跳过第一条命令。
-
-~~~powershell
-git clone https://github.com/PlutoNebula/NeoFish.git NeoFish
-uv run --locked file_agent.py check neofish --mode static --preview
-uv run --locked file_agent.py check neofish --mode combined --headless
-~~~
-
-NeoFish 的依赖安装发生在沙箱中，需能访问相应软件源。若要验证由模型驱动的业务，先按下一节开启应用侧模型通道。仅能打开页面时，仍需核对实际任务状态与响应。
+可重复指定 `--goal "ID=目标"`，ID 需唯一。`check` 与后台任务采用无头模式。旧命令 `app-check`、`full-check` 在交互式终端中可询问用户，加 `--headless` 可禁用询问。`--no-summary-ai` 只停用文字摘要。要完全避免模型调用，可用固定用例命令 `compare_projects.py run portal --no-ai`。
 
 ## 业务结果与交叉核验
 
@@ -77,8 +102,8 @@ NeoFish 的依赖安装发生在沙箱中，需能访问相应软件源。若要
 ## 单文件和网页工具
 
 ~~~powershell
-uv run --locked file_agent.py classify shop_demo --batch by-directory
-uv run --locked file_agent.py inspect shop_demo/backend/server.py
+uv run --locked file_agent.py classify agent_platform/static --batch by-directory
+uv run --locked file_agent.py inspect file_agent.py
 uv run --locked regression_file.py --help
 uv run --locked file_agent.py browse --help
 ~~~

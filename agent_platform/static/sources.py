@@ -4,6 +4,8 @@ from pathlib import Path
 
 from pathspec import GitIgnoreSpec
 
+from agent_platform.projects.config import catalog
+
 SOURCE_SUFFIXES = frozenset("""
     .py .pyi .java .kt .go .rs .c .cc .cpp .h .hpp .cs .swift .rb .php .lua
     .js .jsx .mjs .cjs .ts .tsx .vue .svelte .html .css .scss .sql .sh .ps1
@@ -37,6 +39,13 @@ def source_root(workspace: Path, directory: Path) -> Path:
         if not parent.is_relative_to(workspace):
             break
         if (parent / ".git").exists():
+            # An explicitly selected local project can be ignored by the platform
+            # repository. Start there so its own ignore rules still apply.
+            if parent == workspace and directory != workspace and ignored(
+                directory, ignore_rules(workspace, ()), directory=True
+            ):
+                roots = (p.root for p in catalog(workspace) if directory.is_relative_to(p.root))
+                return max(roots, key=lambda path: len(path.parts), default=parent)
             return parent
     return directory
 

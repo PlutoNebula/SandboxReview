@@ -2,10 +2,10 @@ import argparse
 import asyncio
 import json
 import sys
+from importlib.util import find_spec
 from pathlib import Path
 
 from agent_platform.projects.config import catalog
-from agent_platform.projects.demo import seed_shop
 from agent_platform.workflows.contracts import Task
 from agent_platform.workflows.dispatch import dispatch
 
@@ -27,7 +27,10 @@ def main() -> int:
             action.add_argument("base")
             action.add_argument("head")
     commands.add_parser("projects")
-    commands.add_parser("seed-shop")
+    if find_spec("agent_platform.projects.demo") is not None:
+        from agent_platform.projects.demo import seed_shop
+
+        commands.add_parser("seed-shop").set_defaults(seed=seed_shop)
     worker = commands.add_parser("worker")
     worker.add_argument("--once", action="store_true")
     worker.add_argument("--no-ai", action="store_true")
@@ -38,8 +41,8 @@ def main() -> int:
             for profile in catalog(workspace):
                 print(f"{profile.config.id}\t{profile.config.name}")
             return 0
-        if args.command == "seed-shop":
-            print(json.dumps(seed_shop(workspace), indent=2))
+        if hasattr(args, "seed"):
+            print(json.dumps(args.seed(workspace), indent=2))
             return 0
         if args.command == "worker":
             parser.error("无需启动独立 Worker。请直接运行 compare 或使用 api_server.py。")

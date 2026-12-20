@@ -10,7 +10,15 @@ sandbox_sessions/
 .env
 .env.*
 !.env.example
-projects/shop-regression/repository/
+
+# Keep project checkouts, test cases and demonstration assets local.
+/projects/
+/shop_demo/
+/tests/
+/agent_platform/projects/demo.py
+/agent_platform/sandbox/examples.py
+/run_sandbox_examples.py
+/docs/images/checkout-replay.png
 
 # Local source checkouts and generated development files
 /NeoFish/

@@ -17,51 +17,49 @@
 2. 没有固定 `suite` 时，先收集增量发现，再由视觉模型结合项目说明和页面制定一份共用计划。Head 沿用 Base 的用例和断言，按自己的页面重新决定操作。有效输入、控件交互或预期不一致时单列为 `input_changed`，证据不足时为 `inconclusive`。Base 无法启动时仍尝试检查 Head。
 3. 可靠的前后比较要求两次执行的输入和断言一致。动态用例默认执行完整场景，不会因为某个文件未修改就省略相关业务。静态发现不直接判为回归。应审阶段失败或必测项缺失，整体显示 `inconclusive`，已确认的失败仍会列出。
 
-在项目根目录用演示仓库复现一次检查。第一条检查命令仅预览范围，不会调用模型或创建沙箱。第二条执行完整流程，会按配置使用模型。
+按[项目接入指南](projects.md)注册项目后，在 SandboxReview 根目录比较最近两次提交。预览只读取本地文件，第二条 `push-check` 才会创建沙箱并调用模型。一次推送含多个提交时，请使用事件提供的 `before`、`after`。
 
 ~~~powershell
-$demo = uv run --locked compare_projects.py seed-shop | ConvertFrom-Json
-uv run --locked compare_projects.py push-check shop-regression $demo.base $demo.head --preview
-uv run --locked compare_projects.py push-check shop-regression $demo.base $demo.head
+$before = git -C projects/portal/repository rev-parse "HEAD^"
+$after = git -C projects/portal/repository rev-parse HEAD
+uv run --locked compare_projects.py push-check portal $before $after --preview
+uv run --locked compare_projects.py push-check portal $before $after
 ~~~
 
-也可以在本地比较 NeoFish 最近两次提交。这只代表最后一个提交的差异。一次推送有多个提交时应使用该次事件的真实 `before`、`after`。
+同样的检查也能从 Agent 入口发起。
 
 ~~~powershell
-$before = git -C NeoFish rev-parse "HEAD^"
-$after = git -C NeoFish rev-parse HEAD
-uv run --locked file_agent.py check neofish --mode push --base-sha $before --head-sha $after --preview
-uv run --locked file_agent.py check neofish --mode push --base-sha $before --head-sha $after
+uv run --locked file_agent.py check portal --mode push --base-sha $before --head-sha $after
 ~~~
 
-默认自动生成差异。需要验证已有补丁时可加 `--diff changes.diff`，使用 `git -C NeoFish diff --no-renames --no-ext-diff --no-textconv --unified=3 --output=../changes.diff $before $after --` 生成。补丁的文件和分块必须与 Git 计算出的范围一致，过期或缺失的分块会被拒绝。只有补丁、没有两份提交时，使用 `uv run --locked file_agent.py app-check NeoFish --diff changes.diff --headless` 做当前版本的静态增量与浏览器验收。
+默认自动生成差异。需要验证已有补丁时可加 `--diff changes.diff`，使用 `git -C projects/portal/repository diff --no-renames --no-ext-diff --no-textconv --unified=3 --output=../../../changes.diff $before $after --` 生成。补丁的文件和分块必须与 Git 计算出的范围一致，过期或缺失的分块会被拒绝。只有补丁、没有两份提交时，使用 `uv run --locked file_agent.py app-check portal --diff changes.diff --headless` 做当前版本的静态增量与浏览器验收。
 
-`POST /api/v2/tasks` 支持请求 `{"mode":"push","project":"neofish","base_sha":"<完整提交>","head_sha":"<完整提交>","preview":true}`。去掉 `preview` 即执行双路检查。Agent 工具 `push_check` 同样接收项目 ID 和两个完整 SHA。结果目录内的 `static.json` 保存改动行、引用位置、队列和排除原因，`report.json` 保存阶段状态、比较结论与证据，`summary.md` 为可读报告。`--no-summary-ai` 仅关闭摘要生成，静态审查和无固定套件的视觉探索仍会调用模型。
+`POST /api/v2/tasks` 支持请求 `{"mode":"push","project":"portal","base_sha":"<完整提交>","head_sha":"<完整提交>","preview":true}`。去掉 `preview` 即执行双路检查。Agent 工具 `push_check` 同样接收项目 ID 和两个完整 SHA。结果目录内的 `static.json` 保存改动行、引用位置、队列和排除原因，`report.json` 保存阶段状态、比较结论与证据，`summary.md` 为可读报告。`--no-summary-ai` 仅关闭摘要生成，静态审查和无固定套件的视觉探索仍会调用模型。
 
 ## 使用本地 Diff
 
-先[克隆 NeoFish](projects.md#可选的-neofish-示例)，再在工作区根目录运行。下面的例子取 NeoFish 最近一次提交的改动，生成与当前工作树匹配的统一格式 diff。使用 Git 自己的 `--output` 能避免终端重编码。
+以下命令从[已注册的本地仓库](projects.md)读取最近一次提交的改动。请先确认工作树与待审提交一致。使用 Git 的 `--output` 可以避免终端重编码。
 
 ~~~powershell
-git -C NeoFish diff --no-color --output=../changes.diff HEAD~1 HEAD --
-uv run --locked file_agent.py scan NeoFish --diff changes.diff --preview
-uv run --locked file_agent.py scan NeoFish --diff changes.diff --concurrency 4
+git -C projects/portal/repository diff --no-color --output=../../../changes.diff HEAD~1 HEAD --
+uv run --locked file_agent.py scan projects/portal/repository --diff changes.diff --preview
+uv run --locked file_agent.py scan projects/portal/repository --diff changes.diff --concurrency 4
 ~~~
 
-如果要审查本地所有已跟踪文件相对 HEAD 的改动，用 `git -C NeoFish diff --no-color --output=../changes.diff HEAD`。未跟踪文件需要先包含在 diff 里。已有差异文件可以直接作为 `--diff` 或 `--diff-file` 的参数。差异文件路径相对于工作区，补丁中的源码路径相对于仓库根目录。只读取当前工作树，不应用补丁或切换版本。支持 UTF-8 和带 BOM 的 UTF-16，最大 16 MiB。
+如果要审查本地所有已跟踪文件相对 HEAD 的改动，用 `git -C projects/portal/repository diff --no-color --output=../../../changes.diff HEAD`。未跟踪文件需要先包含在 diff 里。已有差异文件可以直接作为 `--diff` 或 `--diff-file` 的参数。差异文件路径相对于工作区，补丁中的源码路径相对于仓库根目录。只读取当前工作树，不应用补丁或切换版本。支持 UTF-8 和带 BOM 的 UTF-16，最大 16 MiB。
 
 - 预览不调用模型。JSON 报告中的 `files[].changed_ranges` 为变更后实际新增或修改的行号区间，`hunks` 标记新旧分块。`diff.references` 记录来源文件、目标文件、符号及触发行号，`groups` 给出最终队列。
 - 选择变更后的源码文件和变更行直接使用的本地依赖。普通上下文行、无关导入和依赖的二级引用不会自动扩大范围。选中的文件按完整源码分块，模型围绕变更和调用关系审查。若两个变更文件共享依赖或循环引用，就放在同一个队列。增量模式自动覆盖 `--batch` 和 `--batch-size`。
-- 参考 [open-code-review 的分组调度](https://github.com/alibaba/open-code-review/blob/0ec4f613d66e1d291b7d424f154235bebafc58bb/internal/agent/agent.go#L701-L806)，用 `--concurrency` 控制并行队列数。同队列共享审查计划，先逐个检查改动文件，再逐个检查引用文件，最后在组内去重。超过 32 个文件或联合规划失败时，在原队列内逐文件规划，保持分组和选取范围不变。
+- 用 `--concurrency` 控制并行队列数。同队列共享审查计划，先逐个检查改动文件，再逐个检查引用文件，最后在组内去重。超过 32 个文件或联合规划失败时，在原队列内逐文件规划，保持分组和选取范围不变。
 - Python 使用 AST 分析常见导入和别名。JS、TS、Vue、Svelte 支持常见相对路径、`@/`、`~/`、具名导入和字面量 require/import。另支持部分 Java/Kotlin 显式导入以及变更行中的本地 include 和样式引用。动态拼接、运行时绑定、自定义路径映射或未支持的语法可能漏掉引用，可查看预览确认范围。
 - 仍遵循扫描范围、忽略规则和 `--exclude`。已删除文件、二进制差异、纯重命名和仅权限变化不送审。只有删除行且文件仍存在时审查剩余文件。补丁新版本行与源码不匹配时静态阶段报错。空 diff 不调用静态模型，也不会回退到全量扫描。
 
-联合审查可用 `uv run --locked file_agent.py app-check NeoFish --diff changes.diff`，也可使用 `full-check`。diff 只限制静态阶段，动态阶段仍以完整项目启动。省略 diff 参数保持原有全量模式。
+联合审查可用 `uv run --locked file_agent.py app-check portal --diff changes.diff`，也可使用 `full-check`。diff 只限制静态阶段，动态阶段仍以完整项目启动。省略 diff 参数保持原有全量模式。
 
 FastAPI 的 `POST /api/v1/jobs` 支持给 `static_scan` 和 `full_check` 传入 `diff_file`。预览请求示例如下。
 
 ~~~json
-{"operation":"static_scan","path":"NeoFish","diff_file":"changes.diff","preview":true}
+{"operation":"static_scan","path":"projects/portal/repository","diff_file":"changes.diff","preview":true}
 ~~~
 
 ## 通过 GitHub 自动触发
@@ -70,7 +68,7 @@ FastAPI 的 `POST /api/v1/jobs` 支持给 `static_scan` 和 `full_check` 传入 
 
 ~~~json
 {
-  "github_repository": "PlutoNebula/NeoFish",
+  "github_repository": "your-org/portal",
   "github_push_branches": ["main"]
 }
 ~~~
