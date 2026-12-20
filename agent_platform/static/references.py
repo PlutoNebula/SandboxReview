@@ -6,7 +6,9 @@ import re
 from collections import defaultdict
 from pathlib import PurePosixPath
 
-WEB = (".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte")
+from agent_platform.static.web_syntax import syntax_uses
+
+WEB = (".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs", ".vue", ".svelte")
 
 
 def resolve(paths, *candidates):
@@ -86,6 +88,8 @@ def web_module(source_path, specifier, paths):
         candidates = [stem, *(stem + ext for ext in WEB), *(stem + "/index" + ext for ext in WEB)]
         if stem.endswith(".js"):
             candidates.extend([stem[:-3] + ".ts", stem[:-3] + ".tsx"])
+        elif stem.endswith((".mjs", ".cjs")):
+            candidates.append(stem[:-2] + "ts")
         if found := resolve(paths, *candidates):
             return found
     return None
@@ -105,16 +109,15 @@ def mask(match):
     return re.sub(r"[^\n]", " ", match.group())
 
 
-def web_edges(source, changed, paths):
-    text = "\n".join(source.lines)
-    code = COMMENTS.sub(lambda m: m.group() if m.group()[0] in "'\"" else mask(m), text)
-    tokens = COMMENTS.sub(mask, text)
-    identifiers = tokens.split("\n")
+def web_uses(path, text, code, tokens, changed):
     raw = code.split("\n")
+    if not path.endswith((".vue", ".svelte")):
+        return syntax_uses(path, text, changed, raw)
+    identifiers = tokens.split("\n")
     uses = defaultdict(set)
     for line in changed:
         expression = identifiers[line - 1]
-        if source.path.endswith(".vue"):
+        if path.endswith(".vue"):
             # Ordinary attribute strings remain masked. Vue directives contain JS expressions.
             for match in re.finditer(r"""(?:v-[\w:-]+|[@:][\w.-]+)\s*=\s*(['"])(.*?)\1""", raw[line - 1]):
                 expression += " " + COMMENTS.sub(mask, match[2])
@@ -122,6 +125,14 @@ def web_edges(source, changed, paths):
             uses[symbol].add(line)
         for tag in re.findall(r"<([\w-]+)", identifiers[line - 1]):
             uses["".join(p[:1].upper() + p[1:] for p in tag.split("-"))].add(line)
+    return uses
+
+
+def web_edges(source, changed, paths):
+    text = "\n".join(source.lines)
+    code = COMMENTS.sub(lambda m: m.group() if m.group()[0] in "'\"" else mask(m), text)
+    tokens = COMMENTS.sub(mask, text)
+    uses = web_uses(source.path, text, code, tokens, changed)
     for match in WEB_IMPORT.finditer(code):
         if tokens[match.start()].isspace():
             continue

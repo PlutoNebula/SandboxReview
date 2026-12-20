@@ -8,7 +8,7 @@ from agent_platform.projects.config import catalog
 
 SOURCE_SUFFIXES = frozenset("""
     .py .pyi .java .kt .go .rs .c .cc .cpp .h .hpp .cs .swift .rb .php .lua
-    .js .jsx .mjs .cjs .ts .tsx .vue .svelte .html .css .scss .sql .sh .ps1
+    .js .jsx .mjs .cjs .ts .tsx .mts .cts .vue .svelte .html .css .scss .sql .sh .ps1
     .json .yaml .yml .toml .ini .xml .proto
 """.split())
 SOURCE_NAMES = {"dockerfile", "makefile", "gemfile", "rakefile"}
