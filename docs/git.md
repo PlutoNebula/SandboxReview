@@ -1,0 +1,89 @@
+# Git 增量审查与 GitHub 接入
+
+[返回 SandboxReview](../README.md)
+
+| 你手上的输入 | 选择 | 检查范围 |
+| --- | --- | --- |
+| 当前工作树和一个补丁 | `scan --diff` 或 `app-check --diff` | 变更文件与直接引用，可追加当前版本的视觉验收 |
+| 两个完整提交 SHA | `compare` | 两个独立环境执行同一套固定用例 |
+| 一次推送的前后 SHA | `push-check` | Head 增量审查与双版本验收 |
+| GitHub Push 或 PR 事件 | 签名 Webhook | 自动入队，按投递 ID 去重 |
+
+## 推送前后的两个提交
+
+一次推送按 `before` 和 `after` 两个完整 Git SHA 执行。静态审查读取 Head 提交的源码和两点间的完整 Git Diff，同组检查修改过的文件及修改行直接引用的本地文件。即使本地检出了其他提交或有未提交的修改，也不会把工作区改动混到结果中。不会执行 `git push`、切换分支或修改工作区文件。
+
+1. 有固定 `suite` 的项目，增量静态审查与双版本浏览器检查并发启动。浏览器在两个独立的 OpenSandbox 中依次执行同一套固定用例，避免两侧抢占本机资源。
+2. 没有固定 `suite` 时，先收集增量发现，再由视觉模型结合项目说明和页面制定一份共用计划。Head 沿用 Base 的用例和断言，按自己的页面重新决定操作。有效输入、控件交互或预期不一致时单列为 `input_changed`，证据不足时为 `inconclusive`。Base 无法启动时仍尝试检查 Head。
+3. 可靠的前后比较要求两次执行的输入和断言一致。动态用例默认执行完整场景，不会因为某个文件未修改就省略相关业务。静态发现不直接判为回归。应审阶段失败或必测项缺失，整体显示 `inconclusive`，已确认的失败仍会列出。
+
+在项目根目录用演示仓库复现一次检查。第一条检查命令仅预览范围，不会调用模型或创建沙箱。第二条执行完整流程，会按配置使用模型。
+
+~~~powershell
+$demo = uv run --locked compare_projects.py seed-shop | ConvertFrom-Json
+uv run --locked compare_projects.py push-check shop-regression $demo.base $demo.head --preview
+uv run --locked compare_projects.py push-check shop-regression $demo.base $demo.head
+~~~
+
+也可以在本地比较 NeoFish 最近两次提交。这只代表最后一个提交的差异。一次推送有多个提交时应使用该次事件的真实 `before`、`after`。
+
+~~~powershell
+$before = git -C NeoFish rev-parse "HEAD^"
+$after = git -C NeoFish rev-parse HEAD
+uv run --locked file_agent.py check neofish --mode push --base-sha $before --head-sha $after --preview
+uv run --locked file_agent.py check neofish --mode push --base-sha $before --head-sha $after
+~~~
+
+默认自动生成差异。需要验证已有补丁时可加 `--diff changes.diff`，使用 `git -C NeoFish diff --no-renames --no-ext-diff --no-textconv --unified=3 --output=../changes.diff $before $after --` 生成。补丁的文件和分块必须与 Git 计算出的范围一致，过期或缺失的分块会被拒绝。只有补丁、没有两份提交时，使用 `uv run --locked file_agent.py app-check NeoFish --diff changes.diff --headless` 做当前版本的静态增量与浏览器验收。
+
+`POST /api/v2/tasks` 支持请求 `{"mode":"push","project":"neofish","base_sha":"<完整提交>","head_sha":"<完整提交>","preview":true}`。去掉 `preview` 即执行双路检查。Agent 工具 `push_check` 同样接收项目 ID 和两个完整 SHA。结果目录内的 `static.json` 保存改动行、引用位置、队列和排除原因，`report.json` 保存阶段状态、比较结论与证据，`summary.md` 为可读报告。`--no-summary-ai` 仅关闭摘要生成，静态审查和无固定套件的视觉探索仍会调用模型。
+
+## 使用本地 Diff
+
+先[克隆 NeoFish](projects.md#可选的-neofish-示例)，再在工作区根目录运行。下面的例子取 NeoFish 最近一次提交的改动，生成与当前工作树匹配的统一格式 diff。使用 Git 自己的 `--output` 能避免终端重编码。
+
+~~~powershell
+git -C NeoFish diff --no-color --output=../changes.diff HEAD~1 HEAD --
+uv run --locked file_agent.py scan NeoFish --diff changes.diff --preview
+uv run --locked file_agent.py scan NeoFish --diff changes.diff --concurrency 4
+~~~
+
+如果要审查本地所有已跟踪文件相对 HEAD 的改动，用 `git -C NeoFish diff --no-color --output=../changes.diff HEAD`。未跟踪文件需要先包含在 diff 里。已有差异文件可以直接作为 `--diff` 或 `--diff-file` 的参数。差异文件路径相对于工作区，补丁中的源码路径相对于仓库根目录。只读取当前工作树，不应用补丁或切换版本。支持 UTF-8 和带 BOM 的 UTF-16，最大 16 MiB。
+
+- 预览不调用模型。JSON 报告中的 `files[].changed_ranges` 为变更后实际新增或修改的行号区间，`hunks` 标记新旧分块。`diff.references` 记录来源文件、目标文件、符号及触发行号，`groups` 给出最终队列。
+- 选择变更后的源码文件和变更行直接使用的本地依赖。普通上下文行、无关导入和依赖的二级引用不会自动扩大范围。选中的文件按完整源码分块，模型围绕变更和调用关系审查。若两个变更文件共享依赖或循环引用，就放在同一个队列。增量模式自动覆盖 `--batch` 和 `--batch-size`。
+- 参考 [open-code-review 的分组调度](https://github.com/alibaba/open-code-review/blob/0ec4f613d66e1d291b7d424f154235bebafc58bb/internal/agent/agent.go#L701-L806)，用 `--concurrency` 控制并行队列数。同队列共享审查计划，先逐个检查改动文件，再逐个检查引用文件，最后在组内去重。超过 32 个文件或联合规划失败时，在原队列内逐文件规划，保持分组和选取范围不变。
+- Python 使用 AST 分析常见导入和别名。JS、TS、Vue、Svelte 支持常见相对路径、`@/`、`~/`、具名导入和字面量 require/import。另支持部分 Java/Kotlin 显式导入以及变更行中的本地 include 和样式引用。动态拼接、运行时绑定、自定义路径映射或未支持的语法可能漏掉引用，可查看预览确认范围。
+- 仍遵循扫描范围、忽略规则和 `--exclude`。已删除文件、二进制差异、纯重命名和仅权限变化不送审。只有删除行且文件仍存在时审查剩余文件。补丁新版本行与源码不匹配时静态阶段报错。空 diff 不调用静态模型，也不会回退到全量扫描。
+
+联合审查可用 `uv run --locked file_agent.py app-check NeoFish --diff changes.diff`，也可使用 `full-check`。diff 只限制静态阶段，动态阶段仍以完整项目启动。省略 diff 参数保持原有全量模式。
+
+FastAPI 的 `POST /api/v1/jobs` 支持给 `static_scan` 和 `full_check` 传入 `diff_file`。预览请求示例如下。
+
+~~~json
+{"operation":"static_scan","path":"NeoFish","diff_file":"changes.diff","preview":true}
+~~~
+
+## 通过 GitHub 自动触发
+
+在已注册项目的 `project.json` 顶层配置仓库映射。建议先只订阅一个测试分支。以下两项并入原配置。
+
+~~~json
+{
+  "github_repository": "PlutoNebula/NeoFish",
+  "github_push_branches": ["main"]
+}
+~~~
+
+- 启动 `uv run --locked api_server.py` 前设置 `GITHUB_WEBHOOK_SECRET`。在 GitHub 的 Webhook 中选 `application/json` 和推送事件，配置相同的 secret。通过受控 HTTPS 转发仅开放 `POST /api/v1/github/webhook`，本机服务仍监听 `127.0.0.1:8000`。本地 CLI 检查不需要公开地址。
+- GitHub App 投递的事件包含安装 ID。按下节提供凭据后，缺失的提交按 SHA 拉取，结果关联到本次 Head 的 Check。普通仓库 Webhook 也支持签名入队，但两份提交必须已在本地仓库，且不自动回写 Check。
+- 省略 `github_push_branches` 时处理映射仓库的所有普通分支，空数组关闭 Push，列表按分支名精确匹配。标签、建删分支、无变化及不匹配的仓库均忽略。强制推送仍比较事件中的两个 SHA，若旧提交已不可用则报告缺口。投递 ID 去重。PR 和 Push 是不同事件，同时订阅可能各触发一次检查。
+- 请求验签成功且符合条件时返回任务 ID。打开 `/regressions/<任务ID>` 查看两侧对照，或访问 `/api/v2/tasks/<任务ID>/view` 下载报告。未手动配置 Webhook 时只执行本地显式提交的任务。
+
+### GitHub App
+
+- 在项目配置里声明 `github_repository`。GitHub App 订阅 Pull request 事件，授予 Contents 读取和 Checks 写入权限。将签名 Webhook 转发到 `/api/v1/github/webhook`。 [Webhook 验签](https://docs.github.com/en/webhooks/using-webhooks/validating-webhook-deliveries) · [Checks API](https://docs.github.com/en/rest/checks/runs)
+- 在同一个本地 API 进程设置 `GITHUB_WEBHOOK_SECRET`、`GITHUB_APP_ID`、`GITHUB_APP_PRIVATE_KEY_FILE` 和可选的 `REGRESSION_PUBLIC_URL`。Webhook 按投递 ID 去重，本地队列使用该送达事件的安装身份和 Head SHA 发布独立 Check。晚结束的任务只更新自己的 Check ID。
+- API 按本机服务使用。对外转发时只公开 Webhook 路径。如需在 Check 中提供报告链接，可单独通过认证代理发布报告页面。
+
+Push 使用 `before` 和 `after`，PR 使用 `pull_request.base.sha` 与 `pull_request.head.sha`。PR 的 `opened`、`reopened`、`synchronize` 和 `ready_for_review` 事件会进入固定套件的 `compare` 工作流。可在 [Webhook 路由](../agent_platform/interfaces/acceptance_api.py) 查看分支过滤和事件处理，在 [GitHub 集成](../agent_platform/integrations/github.py) 查看 Check 的更新条件。

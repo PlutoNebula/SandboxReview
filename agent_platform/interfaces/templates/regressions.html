@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Web 回归验收</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.55 system-ui, sans-serif; color: #142b2e; background: #edf3f0; }
+  main { width: min(100% - 2rem, 1120px); margin: 3rem auto; }
+  form, section { background: white; padding: 1.25rem; border: 1px solid #bbcfca; border-radius: 9px; margin: 1rem 0; }
+  form { display: grid; grid-template-columns: 1fr 1.5fr 1.5fr auto; gap: .85rem; align-items: end; }
+  input, select, button { font: inherit; color: inherit; padding: .56rem; border: 1px solid #819e99; border-radius: 5px; width: 100%; }
+  button { width: auto; color: white; background: #146759; border-color: #146759; cursor: pointer; }
+  button:disabled { opacity: .56; cursor: default; }
+  a { color: #0e6557; margin-right: .6rem; }
+  h1, h2, h3 { line-height: 1.2; }
+  h1 { margin-bottom: 1.4rem; }
+  table { border-collapse: collapse; width: 100%; table-layout: fixed; }
+  th, td { border-bottom: 1px solid #d5e3df; padding: .8rem; vertical-align: top; text-align: left; overflow-wrap: anywhere; }
+  th:first-child { width: 24%; }
+  td p { margin: .25rem 0; }
+  .error { color: #99392a; }
+  .actions { margin: .5rem 0 0; }
+  [hidden] { display: none !important; }
+  @media (max-width: 760px) { form { grid-template-columns: 1fr; } th, td { padding: .45rem; } }
+</style>
+<main>
+  <h1>Web 回归验收</h1>
+  <form id="submit">
+    <label>项目<select name="project" required></select></label>
+    <label>Base SHA<input name="base_sha" pattern="[a-fA-F0-9]{40}|[a-fA-F0-9]{64}" required></label>
+    <label>Head SHA<input name="head_sha" pattern="[a-fA-F0-9]{40}|[a-fA-F0-9]{64}" required></label>
+    <button>提交对比</button>
+  </form>
+  <section id="job" hidden aria-labelledby="job-title">
+    <h2 id="job-title">运行结果</h2>
+    <p id="state" role="status"></p>
+    <button id="cancel" type="button" hidden>取消运行</button>
+    <div id="links" class="actions"></div>
+    <p id="sides"></p>
+    <table id="results" hidden><thead><tr><th>用例</th><th>Base</th><th>Head</th></tr></thead><tbody></tbody></table>
+  </section>
+  <p id="error" role="alert" class="error"></p>
+</main>
+<script>
+const api = '/api/v1/regressions';
+const form = document.querySelector('#submit');
+const error = document.querySelector('#error');
+const runId = location.pathname.split('/')[2];
+const states = {queued:'排队',running:'执行中',finished:'已完成',failed:'失败',cancelled:'已取消',passed:'通过',
+  assertion_failed:'断言失败',regression_candidate:'回归候选',startup_error:'服务启动失败',setup_error:'准备失败',
+  sandbox_unavailable:'无法连接 OpenSandbox',
+  inconclusive:'证据不足',incomplete:'结果不完整',input_changed:'输入或断言不同',timeout:'超时',recovered:'恢复通过',
+  execution_error:'执行出错',existing_failure:'两侧同一失败',failure_changed:'失败方式变化'};
+
+function element(tag, value, parent) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  parent.append(node);
+  return node;
+}
+function link(parent, title, path) {
+  const anchor = element('a', title, parent);
+  anchor.href = path;
+}
+async function request(path, options) {
+  const response = await fetch(path, options);
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    throw new Error(typeof body.detail === 'string' ? body.detail : `HTTP ${response.status}`);
+  }
+  return response.json();
+}
+function drawReport(job, report) {
+  const results = document.querySelector('#results');
+  const body = results.querySelector('tbody');
+  body.replaceChildren();
+  const files = document.querySelector('#links');
+  files.replaceChildren();
+  link(files, '查看 JSON', `${api}/${runId}/report`);
+  if (report.markdown) link(files, '下载中文报告', `${api}/${runId}/summary`);
+  if (report.markdown) link(files, '历史摘要与附件', '/api/v2/tasks/' + runId + '/view');
+  if (report.incremental) {
+    const diff = report.incremental;
+    element('p', '推送增量 · 变更 ' + diff.changed_files.length + ' 个文件，引用 ' + diff.referenced_files.length +
+      ' 个文件，静态发现 ' + diff.findings + ' 条。静态 ' + report.stages.static + ' · 浏览器 ' + report.stages.dynamic, files);
+    link(files, '增量审查 JSON', '/api/v2/tasks/' + runId + '/reports/static');
+  }
+  const sides = document.querySelector('#sides');
+  sides.replaceChildren();
+  for (const label of ['base','head']) {
+    if (!(label in job.sides)) continue;
+    const detail = job.sides[label];
+    const prefix = `${api}/${runId}/artifacts/${label}`;
+    element('span', `${label.toUpperCase()} ${states[detail.status] || detail.status} · `, sides);
+    link(sides, '证据及日志', `${prefix}/evidence.json`);
+  }
+  const items = report.results || [];
+  results.hidden = !items.length;
+  for (const item of items) {
+    const row = element('tr', '', body);
+    const title = element('th', item.title, row);
+    element('p', states[item.status] || item.status, title);
+    for (const label of ['base','head']) {
+      const observation = item[label];
+      const cell = element('td', observation ? (states[observation.status] || observation.status) : '—', row);
+      if (!observation) continue;
+      for (const step of observation.steps.filter(step => item.assertion === step.id || observation.comparison_step === step.id || step.status !== 'passed')) {
+        element('p', `${step.id} · 预期 ${JSON.stringify(step.expected ?? null)} · 实际 ${JSON.stringify(step.actual ?? null)}`, cell);
+      }
+      for (const file of observation.attachments) {
+        if (job.sides[label]?.artifacts[file]?.status === 'saved') {
+          link(cell, file.endsWith('.zip') ? 'Trace' : file, `${api}/${runId}/artifacts/${label}/${encodeURIComponent(file)}`);
+        }
+      }
+    }
+  }
+}
+async function refresh() {
+  const job = await request(`${api}/${runId}`);
+  const pending = ['queued','running'].includes(job.state);
+  document.querySelector('#job').hidden = false;
+  document.querySelector('#cancel').hidden = !pending || job.cancel_requested;
+  document.querySelector('#state').textContent = [states[job.state], states[job.verdict],
+    job.attempt ? `第 ${job.attempt} 次尝试` : '', job.cancel_requested && pending ? '正在取消' : '', job.error].filter(Boolean).join(' · ');
+  if (job.attempt) {
+    const response = await fetch(`${api}/${runId}/report`);
+    if (response.ok) drawReport(job, await response.json());
+  }
+  if (pending) setTimeout(() => refresh().catch(showError), 1500);
+}
+function showError(problem) { error.textContent = problem.message; }
+request(`${api}/projects`).then(projects => {
+  for (const project of projects) element('option', project.name, form.elements.project).value = project.id;
+}).catch(showError);
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  try {
+    const job = await request(api, {method:'POST', headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(Object.fromEntries(new FormData(form)))});
+    location.href = `/regressions/${job.id}`;
+  } catch (problem) { showError(problem); }
+});
+document.querySelector('#cancel').addEventListener('click', async event => {
+  try {
+    await request(`${api}/${runId}/cancel`, {method:'POST'});
+    event.target.hidden = true;
+  } catch (problem) { showError(problem); }
+});
+if (runId) refresh().catch(showError);
+</script>
+</html>

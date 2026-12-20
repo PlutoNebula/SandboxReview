@@ -1,0 +1,40 @@
+{
+  "id": "shop-demo",
+  "name": "小小商店",
+  "default": true,
+  "description_file": "shop_spec.json",
+  "max_cases": 6,
+  "repository": "shop_demo",
+  "image": "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/playwright@sha256:eaa19eb83afdb52b5216b699acdc23946cddffc29f2baefc5c52d7ebd952ed2d",
+  "runtime": "python",
+  "browser_url": "http://127.0.0.1:3000",
+  "suite": "tests/browser.json",
+  "services": [
+    {
+      "id": "backend",
+      "argv": [
+        "python3",
+        "-u",
+        "backend/server.py"
+      ],
+      "ready": "http://127.0.0.1:8000/api/health",
+      "seconds": 12
+    },
+    {
+      "id": "frontend",
+      "argv": [
+        "python3",
+        "-u",
+        "-m",
+        "http.server",
+        "3000",
+        "--bind",
+        "127.0.0.1",
+        "--directory",
+        "frontend"
+      ],
+      "ready": "http://127.0.0.1:3000/",
+      "seconds": 12
+    }
+  ]
+}

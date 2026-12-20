@@ -1,0 +1,110 @@
+import asyncio
+import json
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import uuid4
+
+from agent_platform.execution.project_run import run_side
+from agent_platform.persistence.archive import inventory
+from agent_platform.projects.config import Profile, inside
+from agent_platform.projects.source import commit_at
+from agent_platform.reports.comparison import comparisons, final_status
+from agent_platform.reports.project_markdown import render
+from agent_platform.reports.storage import write_json
+from agent_platform.reports.push import merge_push
+
+
+def side_brief(result, label):
+    brief = {key: result[key] for key in ("status", "commit", "sandbox_id", "sandbox_destroyed", "artifacts")}
+    for field in ("browser_model", "mode", "plan", "static_status"):
+        if field in result:
+            brief[field] = result[field]
+    brief.update(evidence=f"{label}/evidence.json", error=result.get("error"),
+                 failed_processes=[name for name, data in result["processes"].items() if data.get("exit_code") != 0])
+    return brief
+
+
+async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None, run_id=None, attempt=1,
+                     use_ai=True, on_side=None, git_provider=None, archive_root=None, review=None, interactive=False,
+                     vision_client=None, visual=None, required_goals=None, push_scan=None):
+    """An explicit single-version reviewer can drive the browser independently of DeepSeek summaries."""
+    if vision_client is not None and (base is not None or head is not None):
+        raise ValueError("A live reviewer is only supported for single-version acceptance.")
+    if (base is None) != (head is None):
+        raise ValueError("Provide both full commit SHAs for a comparison.")
+    identifiers = {"base": base, "head": head} if base is not None else {
+        "single": "HEAD" if profile.config.source == "git" else None}
+    run_id = run_id or uuid4().hex
+    archive_root = archive_root or (workspace / "reports")
+    directory = inside(archive_root.resolve(), f"{profile.config.id}/{run_id}/{attempt}")
+    directory.mkdir(parents=True, exist_ok=False)
+    path = directory / "report.json"
+    report = {"schema": "project-acceptance/v1", "project": profile.config.id, "name": profile.config.name,
+              "run_id": run_id, "attempt": attempt, "status": "running", "requested": identifiers,
+              "started_at": datetime.now(timezone.utc).isoformat(), "sides": {}}
+    write_json(path, report)
+    sides = {}
+    shared_plan = None
+    if push_scan is not None and visual:
+        review = await push_scan
+        write_json(directory / "static.json", review)
+        shared_plan = {}
+    for label, revision in identifiers.items():
+        try:
+            try:
+                commit = await asyncio.to_thread(commit_at, profile.root, revision) if revision else None
+            except ValueError:
+                if not git_provider or not revision:
+                    raise
+                await git_provider(label, revision)
+                commit = await asyncio.to_thread(commit_at, profile.root, revision)
+        except (OSError, ValueError, RuntimeError) as error:
+            result = {"status": "setup_error", "side": label, "commit": revision, "sandbox_id": None,
+                      "artifacts": {}, "processes": {}, "cases": [], "sandbox_destroyed": False, "error": str(error)}
+            write_json(directory / label / "evidence.json", result)
+        else:
+            try:
+                result = await run_side(profile, label, commit, directory / label,
+                                        visual=(visual if visual is not None else use_ai or vision_client is not None) and (label == "single" or shared_plan is not None),
+                                        shared_plan=shared_plan,
+                                        required_goals=required_goals,
+                                        review=review, interactive=interactive, vision_client=vision_client)
+            except asyncio.CancelledError:
+                saved = directory / label / "evidence.json"
+                if saved.is_file():
+                    brief = report["sides"][label] = side_brief(json.loads(saved.read_bytes()), label)
+                    if on_side:
+                        await on_side(label, brief)
+                report.update(status="cancelled", finished_at=datetime.now(timezone.utc).isoformat())
+                write_json(path, report)
+                inventory(directory, report)
+                raise
+        sides[label] = result
+        report["sides"][label] = side_brief(result, label)
+        write_json(path, report)
+        if on_side:
+            await on_side(label, report["sides"][label])
+    results = comparisons(sides)
+    status, counts = final_status(sides, results)
+    report.update(status=status, counts=counts, results=results, finished_at=datetime.now(timezone.utc).isoformat())
+    if push_scan is not None:
+        scan = await push_scan
+        write_json(directory / "static.json", scan)
+        merge_push(report, scan)
+        status = report["status"]
+    if "single" in sides:
+        result = sides["single"]
+        report.update({key: result[key] for key in ("commit", "sandbox_id", "sandbox_destroyed", "browser_model") if key in result})
+        report["checks"] = [{"feature": case["title"], "status": case["status"], "id": case["id"],
+                             "required": case.get("required", True), "origin": case.get("origin"), "evidence_id": case["evidence_id"],
+                             "goal": case.get("goal"),
+                             "evidence": {step["id"]: step["actual"] for step in case["steps"] if "actual" in step},
+                             "error": next((step["error"] for step in case["steps"] if step.get("error")), None)}
+                            for case in result["cases"]]
+    write_json(path, report)
+    report["summary_mode"] = await render(report, directory, use_ai=use_ai)
+    report["markdown"] = "summary.md"
+    write_json(path, report)
+    inventory(directory, report)
+    print(f"[acceptance] {status} · {path}", flush=True)
+    return path, report

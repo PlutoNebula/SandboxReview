@@ -1,0 +1,136 @@
+{
+  "cases": [
+    {
+      "id": "catalog",
+      "title": "商品清单",
+      "steps": [
+        {
+          "id": "open",
+          "action": "goto",
+          "target": "/"
+        },
+        {
+          "id": "ready",
+          "action": "wait",
+          "target": "body[data-ready=true] #products"
+        },
+        {
+          "id": "cups",
+          "action": "text",
+          "target": "#products",
+          "value": "陶瓷杯",
+          "match": "contains"
+        },
+        {
+          "id": "bags",
+          "action": "text",
+          "target": "#products",
+          "value": "帆布袋",
+          "match": "contains"
+        },
+        {
+          "id": "boxes",
+          "action": "text",
+          "target": "#products",
+          "value": "收纳盒",
+          "match": "contains"
+        }
+      ]
+    },
+    {
+      "id": "cart-quantity",
+      "title": "修改购物车数量",
+      "steps": [
+        {
+          "id": "open",
+          "action": "goto",
+          "target": "/"
+        },
+        {
+          "id": "ready",
+          "action": "wait",
+          "target": "body[data-ready=true] #products"
+        },
+        {
+          "id": "add-bag",
+          "action": "click",
+          "target": "button[aria-label=\"加入购物车：帆布袋\"]"
+        },
+        {
+          "id": "one-bag",
+          "action": "text",
+          "target": "#cart-count",
+          "value": "1"
+        },
+        {
+          "id": "remove-bag",
+          "action": "click",
+          "target": "button[aria-label=\"移除商品：帆布袋\"]"
+        },
+        {
+          "id": "empty",
+          "action": "text",
+          "target": "#cart-count",
+          "value": "0"
+        }
+      ]
+    },
+    {
+      "id": "checkout-discount",
+      "title": "两件陶瓷杯结算折扣",
+      "steps": [
+        {
+          "id": "open",
+          "action": "goto",
+          "target": "/"
+        },
+        {
+          "id": "ready",
+          "action": "wait",
+          "target": "body[data-ready=true] #products"
+        },
+        {
+          "id": "first-cup",
+          "action": "click",
+          "target": "button[aria-label=\"加入购物车：陶瓷杯\"]"
+        },
+        {
+          "id": "second-cup",
+          "action": "click",
+          "target": "button[aria-label=\"加入购物车：陶瓷杯\"]"
+        },
+        {
+          "id": "quantity",
+          "action": "text",
+          "target": "#cart-count",
+          "value": "2"
+        },
+        {
+          "id": "checkout",
+          "action": "click",
+          "target": "#checkout"
+        },
+        {
+          "id": "checkout-message",
+          "action": "text",
+          "target": "#status",
+          "value": "模拟订单已提交"
+        },
+        {
+          "id": "checkout-display",
+          "action": "text",
+          "target": "#checkout-total",
+          "value": "¥90"
+        },
+        {
+          "id": "amount",
+          "action": "response",
+          "target": "/api/checkout",
+          "value": 9000,
+          "method": "POST",
+          "field": "total"
+        }
+      ]
+    }
+  ]
+}

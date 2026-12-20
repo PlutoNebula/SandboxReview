@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; frame-src about: 'self'; base-uri 'none'; form-action 'none'">
+<title>两轮审查对比</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f3;color:#192e28;font:15px/1.65 "Segoe UI","Microsoft YaHei",sans-serif}
+header{background:#103d35;color:white;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:12px 4vw;flex-wrap:wrap}
+strong{font-size:19px}
+nav{display:flex;gap:4px}
+button{border:none;background:#ffffff12;color:#fff;cursor:pointer;font:inherit;border-radius:8px;padding:6px 14px}
+button[aria-pressed=true]{background:#cff4df;color:#124231}
+main{max-width:1190px;margin:24px auto;padding:0 3vw 20px}
+h1,h2,p{margin:0}h1{font-size:clamp(22px,3.3vw,32px)}h2{font-size:18px;margin-bottom:9px}
+small{font:13px/1.5 Consolas,monospace;color:#536a62}
+.flex{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.panel{border-radius:13px;border:1px solid #dbe3dd;background:#fff;padding:18px;margin-top:14px;min-width:0}
+#list{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+#list .panel:last-child{border-color:#699d84}
+#list button{background:#12604f;margin-top:12px;font-size:14px}
+#clip button{background:#245849;font-size:14px}#clip button[aria-pressed=true]{background:#cdf4df;color:#104031}
+#clipSteps{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}
+#clipShot{display:block;width:100%;height:auto;border:1px solid #dbe3dd;border-radius:8px}
+#clip small{overflow-wrap:anywhere}
+#reread details{border-top:1px solid #dbe3dd;padding:10px 0}summary{cursor:pointer}
+#reread summary span{margin-right:9px}#reread small{display:block;margin:6px 0}
+.badge{background:#d8f2e6;color:#11523e;font-size:13px;border-radius:7px;padding:3px 8px}
+.warn{background:#ffebd9;color:#924615}
+.line{font-size:14px;padding:8px 0;border-top:1px solid #e7ece9}
+.line span:first-child{flex:1}
+p{margin:5px 0}#context{color:#516b60;font-size:14px}
+table{width:100%;border-collapse:collapse}th,td{padding:6px;border-bottom:1px solid #e7ece9;text-align:left}
+td:last-child{color:#065c46;font-weight:650}
+iframe{border:0;width:100%;height:calc(100dvh - 62px);display:block;background:white}
+[hidden]{display:none!important}
+@media(max-width:750px){#list{grid-template-columns:1fr;gap:0}.panel{padding:12px}header{justify-content:center}button{font-size:14px;padding:5px 10px}iframe{height:calc(100dvh - 108px)}th,td{font-size:13px}}
+</style>
+</head>
+<body>
+<header><strong id="brand"></strong><nav><button data-id="home">两轮对比</button><button data-id="old">上轮回放</button><button data-id="new">本轮回放</button></nav></header>
+<main id="home">
+<div class="flex"><h1>两轮验收覆盖了什么？</h1><span class="badge" id="source"></span></div>
+<p id="context"></p>
+<section class="panel" id="notes"><h2>复核结论</h2></section>
+<div id="list"></div>
+<section class="panel" id="clip" hidden>
+<h2>现场纠偏回放</h2>
+<p>这段中间试跑单独展示换路过程，不计入上面两轮的统计。选择步骤查看决策时的页面。</p>
+<div id="clipSteps"></div>
+<small id="clipId"></small><p id="clipNote"></p>
+<img id="clipShot" alt="该步决策前的浏览器截图">
+</section>
+<section class="panel" id="reread" hidden><h2>同一批旧截图，重新核对原始目标</h2>
+<p>每项只取上轮开始帧和首次核验帧，用独立请求对照用户目标与页面证据。没有重新执行操作，也没有修改原始判定。点击展开查看。</p>
+</section>
+<section class="panel"><h2>审查与证据统计</h2><table><thead><tr><th>记录项</th><th>上轮</th><th>本轮</th></tr></thead><tbody id="metrics"></tbody></table>
+<p><small>应用模型计数只包含由验收端确认转交的响应。独立核验按有评估记录的帧计数。两轮静态意见均为待核实建议。</small></p></section>
+</main>
+<iframe id="old" hidden title="上轮验收回放" sandbox="allow-scripts allow-downloads" srcdoc="@@OLD@@"></iframe>
+<iframe id="new" hidden title="本轮验收回放" sandbox="allow-scripts allow-downloads" srcdoc="@@NEW@@"></iframe>
+<script type="application/json" id="summary">@@STATS@@</script>
+<script>
+const el=id=>document.getElementById(id), data=JSON.parse(el("summary").textContent);
+const label={passed:"通过",assertion_failed:"断言失败",incomplete:"证据不足",execution_error:"执行异常",needs_input:"需确认"};
+function add(box,tag,text,kind=""){
+  const n=document.createElement(tag);n.textContent=text;n.className=kind;box.append(n);return n;
+}
+function show(id){
+  for(const key of ["home","old","new"])el(key).hidden=key!==id;
+  for(const b of document.querySelectorAll("nav button"))b.setAttribute("aria-pressed",String(b.dataset.id===id));
+  window.scrollTo(0,0);
+}
+el("brand").textContent=document.title=data.project+" · 验收对比";
+el("source").textContent=data.same_source?"源码 SHA-256 一致":"源码摘要不同或缺失";
+el("context").textContent=data.shared.length?"两轮有 "+data.shared.length+" 项用例的目标和验收条件一致。实时输入与模型响应可能不同，结果变化需结合截图核实。":"两轮用例或断言不同。通过数反映各自覆盖的任务，不能据此推断产品修复或回归。";
+for(const s of data.observations)add(el("notes"),"p",s);
+for(const key of ["old","new"]){
+  const row=data[key], card=add(el("list"),"section","","panel"), name=key==="old"?"上轮":"本轮";
+  const title=add(card,"h2","","flex");
+  const extra=row.titles.filter(c=>c.sequence==="passed"&&c.status!=="passed").length;
+  add(title,"span",name+" · "+((row.states.passed||0)+extra)+" / "+row.cases+" 通过"+(extra?"（含复核 "+extra+" 项）":""));
+  add(title,"small",row.run.slice(0,10));
+  for(const c of row.titles){
+    const item=add(card,"div","","flex line");
+    add(item,"span",c.title);add(item,"span",c.sequence==="passed"?"初判失败 · 复核通过":label[c.status]||c.status,
+      (c.sequence||c.status)==="passed"?"badge":"badge warn");
+  }
+  add(card,"button","打开"+name+"回放 ↗").onclick=()=>show(key);
+}
+for(const [name,key] of [["静态审查文件","files"],["保留的静态意见","comments"],["浏览器截图","frames"],["操作决策轮次","decisions"],["启用纠偏的用例","recovery_cases"],["双帧独立核验","checks"],["应用模型调用","app_calls"],["应用调用的工具","tools"]]){
+  const tr=add(el("metrics"),"tr","");add(tr,"td",name);
+  for(const info of [data.old,data.new])add(tr,"td",key==="tools"?[...new Set(info.tools)].join(" · ")||"—":info[key]);
+}
+for(const b of document.querySelectorAll("nav button"))b.onclick=()=>show(b.dataset.id);
+for(const r of data.retrospective||[]){
+  el("reread").hidden=false;
+  const block=add(el("reread"),"details",""),head=add(block,"summary","");
+  add(head,"span","原判 · "+(label[r.original]||r.original),r.original==="passed"?"badge":"badge warn");
+  add(head,"span",({met:"目标可见",not_met:"结果不符",uncertain:"证据不足"})[r.judge.verdict],"badge");
+  add(head,"b",r.title);
+  add(block,"small",r.before+" → "+r.frame+" · "+r.judge.refs.join(" / "));
+  add(block,"p","原始目标　"+r.goal);
+  add(block,"p",r.judge.observation);
+}
+const clip=@@CLIP@@;
+if(clip.length){
+  el("clip").hidden=false;
+  const captions={click:"点击",wide:"宽屏",hover:"悬停",verify:"复核",rejected:"拒绝",wait:"等待",press:"提交",fill:"输入"};
+  clip.forEach((s,i)=>{
+    const b=add(el("clipSteps"),"button",(i+1)+" · "+(captions[s.action]||s.action));
+    b.onclick=()=>{
+      for(const other of el("clipSteps").children)other.setAttribute("aria-pressed",String(b===other));
+      el("clipId").textContent=[s.run.slice(0,10),s.frame,s.size&&s.size.width+"×"+s.size.height].filter(Boolean).join(" · ");
+      el("clipShot").src=s.src;
+      el("clipNote").textContent=[s.note,s.observation].filter(Boolean).join("　");
+    };
+  });
+  el("clipSteps").firstChild.click();
+}
+show("home");
+</script>
+</body>
+</html>

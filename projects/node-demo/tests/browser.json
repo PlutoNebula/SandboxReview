@@ -1,0 +1,39 @@
+{
+  "cases": [
+    {
+      "id": "status",
+      "title": "读取 Node 服务状态",
+      "steps": [
+        {
+          "id": "open",
+          "action": "goto",
+          "target": "/"
+        },
+        {
+          "id": "page",
+          "action": "text",
+          "target": "h1",
+          "value": "Node 状态页"
+        },
+        {
+          "id": "refresh",
+          "action": "click",
+          "target": "button"
+        },
+        {
+          "id": "health-display",
+          "action": "text",
+          "target": "output",
+          "value": "ready"
+        },
+        {
+          "id": "health-api",
+          "action": "response",
+          "target": "/api/status",
+          "value": "ready",
+          "field": "status"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,55 @@
+{
+  "name": "小小商店",
+  "description": "一个前后端分离的购物示例。用户浏览三种商品，将商品加入购物车，查看件数和金额，移除商品后进行模拟结算。结算成功后显示提示并清空购物车。",
+  "checkpoints": [
+    {
+      "id": "catalog",
+      "goal": "查看三个商品及初始化购物车。这一步只看页面。",
+      "expect": [
+        {"selector": "#products", "contains": "陶瓷杯"},
+        {"selector": "#products", "contains": "帆布袋"},
+        {"selector": "#products", "contains": "收纳盒"},
+        {"selector": "#cart-items", "contains": "购物车为空"},
+        {"selector": "#cart-total", "text": "¥0.00"}
+      ]
+    },
+    {
+      "id": "add",
+      "goal": "加入一件陶瓷杯和一件帆布袋。",
+      "expect": [
+        {"selector": "#cart-items", "contains": "陶瓷杯 × 1"},
+        {"selector": "#cart-items", "contains": "帆布袋 × 1"},
+        {"selector": "#cart-count", "text": "2"},
+        {"selector": "#cart-total", "text": "¥98.00"}
+      ]
+    },
+    {
+      "id": "increase",
+      "goal": "再加入一件陶瓷杯。",
+      "expect": [
+        {"selector": "#cart-items", "contains": "陶瓷杯 × 2"},
+        {"selector": "#cart-count", "text": "3"},
+        {"selector": "#cart-total", "text": "¥127.00"}
+      ]
+    },
+    {
+      "id": "remove",
+      "goal": "移除购物车里的帆布袋，保留两件陶瓷杯。",
+      "expect": [
+        {"selector": "#cart-items", "text": "陶瓷杯 × 2"},
+        {"selector": "#cart-count", "text": "2"},
+        {"selector": "#cart-total", "text": "¥58.00"}
+      ]
+    },
+    {
+      "id": "checkout",
+      "goal": "点击模拟结算，确认提交提示以及清空后的购物车。",
+      "expect": [
+        {"selector": "#status", "text": "模拟订单已提交"},
+        {"selector": "#cart-items", "contains": "购物车为空"},
+        {"selector": "#cart-count", "text": "0"},
+        {"selector": "#cart-total", "text": "¥0.00"}
+      ]
+    }
+  ]
+}

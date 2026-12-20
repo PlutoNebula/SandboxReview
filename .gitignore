@@ -1,0 +1,35 @@
+.venv/
+.ruff_cache/
+__pycache__/
+*.py[cod]
+.file-agent.sqlite3*
+.agent-api.sqlite3*
+sandbox_observations.jsonl
+sandbox_sessions/
+/reports/
+.env
+.env.*
+!.env.example
+projects/shop-regression/repository/
+
+# Local source checkouts and generated development files
+/NeoFish/
+/.github/modernize/.runtime/
+/changes.diff
+.pytest_cache/
+.coverage
+htmlcov/
+node_modules/
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Server settings and local keys
+sandbox.toml
+*.pem
+*.key
+*.p12
+*.pfx
+*.sqlite3
+*.sqlite3-*

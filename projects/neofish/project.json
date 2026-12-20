@@ -1,0 +1,56 @@
+{
+  "id": "neofish",
+  "name": "NeoFish",
+  "repository": "NeoFish",
+  "description_file": "README.md",
+  "image": "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/playwright@sha256:eaa19eb83afdb52b5216b699acdc23946cddffc29f2baefc5c52d7ebd952ed2d",
+  "runtime": "python",
+  "browser_url": "http://127.0.0.1:5173/",
+  "max_cases": 6,
+  "max_steps": 14,
+  "test_seconds": 300,
+  "ttl_seconds": 1800,
+  "setup": [
+    {
+      "argv": ["npm", "install", "--prefix", "/tmp/tools", "--ignore-scripts", "--no-audit", "--no-fund", "node-linux-x64@22.16.0"],
+      "seconds": 140
+    },
+    {
+      "cwd": "frontend",
+      "argv": ["env", "PATH=/tmp/tools/node_modules/node-linux-x64/bin:/usr/bin:/bin", "npm", "ci", "--no-audit", "--no-fund"],
+      "seconds": 220
+    },
+    {
+      "argv": ["python3", "-m", "pip", "install", "--target", "/tmp/uv-tools", "--disable-pip-version-check", "uv==0.11.0"],
+      "seconds": 120
+    },
+    {
+      "argv": ["/tmp/uv-tools/bin/uv", "sync", "--locked", "--python", "3.11", "--no-python-downloads"],
+      "seconds": 300
+    },
+    {
+      "argv": ["env", "PLAYWRIGHT_BROWSERS_PATH=0", ".venv/bin/playwright", "install", "chromium"],
+      "seconds": 420
+    }
+  ],
+  "observe": [
+    {"argv": ["/tmp/tools/node_modules/node-linux-x64/bin/node", "--version"]},
+    {"argv": ["/tmp/uv-tools/bin/uv", "pip", "list", "--python", ".venv/bin/python", "--format", "json"]},
+    {"cwd": "frontend", "argv": ["npm", "ls", "--depth=0", "--json"]}
+  ],
+  "services": [
+    {
+      "id": "backend",
+      "argv": ["env", "PLAYWRIGHT_BROWSERS_PATH=0", ".venv/bin/uvicorn", "main:app", "--host", "127.0.0.1", "--port", "8000"],
+      "ready": "http://localhost:8000/",
+      "seconds": 35
+    },
+    {
+      "id": "frontend",
+      "cwd": "frontend",
+      "argv": ["env", "PATH=/tmp/tools/node_modules/node-linux-x64/bin:/usr/bin:/bin", "npm", "run", "dev", "--", "--host", "127.0.0.1", "--strictPort"],
+      "ready": "http://127.0.0.1:5173/",
+      "seconds": 25
+    }
+  ]
+}

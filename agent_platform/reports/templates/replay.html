@@ -1,0 +1,475 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>浏览器验收回放</title>
+<style>
+:root{--ink:#182f2c;--green:#0a604e;--mint:#def3e6;--line:#dae3df;--muted:#596f68;--paper:#fff;--warm:#934417;--dust:#f0f4f0}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f3;color:var(--ink);font:14px/1.6 "Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+button,select,input,a{font:inherit;accent-color:var(--green)}
+button,a,select{cursor:pointer;border:1px solid var(--line);background:white;color:var(--ink);border-radius:8px;padding:6px 12px;text-decoration:none;transition:background .15s}
+button:hover:not(:disabled),a:hover,select:hover{background:var(--dust);border-color:#90b3a5}
+button:disabled{opacity:.4;cursor:default}
+:focus-visible{outline:3px solid #dd7d37;outline-offset:2px}
+[hidden]{display:none!important}
+h1,h2,h3,p,ul,ol{margin:0}
+h1{font-size:clamp(22px,2vw,32px);font-weight:650;letter-spacing:-.5px}
+h2{font-size:19px}h3{font-size:15px}
+section{scroll-margin-top:20px}
+small,.muted{color:var(--muted);font-size:13px}
+code,.mono,.eyebrow{font:12px/1.6 Consolas,monospace;font-variant-numeric:tabular-nums}
+.eyebrow{letter-spacing:1.6px;color:var(--green);font-weight:700}
+.row,.bar,.tools,.mast,.framebar{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.bar,.mast,.framebar{justify-content:space-between}
+.mast{max-width:1580px;margin:auto;padding:14px 3vw}
+.logo{background:var(--green);color:#fff;border-radius:10px;width:35px;height:35px;display:grid;place-items:center}
+.brand{font-size:16px;font-weight:650}
+header{background:white;border-bottom:1px solid var(--line)}
+main{margin:auto;max-width:1580px;padding:22px 3vw 40px}
+.intro{margin-bottom:18px;gap:14px}
+.badge,.chip{display:inline-flex;align-items:center;gap:6px;color:var(--green);background:var(--mint);border-radius:6px;font-size:13px;padding:3px 8px;font-weight:600}
+.chip{color:var(--muted);background:var(--dust);font-weight:400}
+.warn{color:var(--warm);background:#fff2df}
+.panel{border:1px solid var(--line);border-radius:14px;background:white;box-shadow:0 2px 4px #0e382405;min-width:0}
+.deck{display:grid;grid-template-columns:clamp(204px,17vw,254px) minmax(0,1fr) clamp(260px,22vw,335px);gap:14px;align-items:start}
+nav{padding:13px 10px 12px;max-height:clamp(440px,75vh,780px);overflow-y:auto;scrollbar-width:thin}
+nav button[data-issue=true]:not([aria-current=true]){color:var(--warm);background:#fff4e5}
+nav h3{margin:0 6px 10px}
+.group{font-size:12px;color:var(--muted);font-weight:600;margin:10px 7px 4px;line-height:1.45}
+nav button,.jump{display:flex;text-align:left;align-items:center;gap:10px;border:1px solid transparent;width:100%;padding:5px 8px;line-height:1.5;font-size:13px}
+nav button .mono{color:#6c837b}
+nav button[aria-current=true],.primary{background:var(--green);color:#fff;border-color:transparent}
+nav button[aria-current=true] .mono{color:#c7f7db}
+nav button[aria-current=true]:hover:not(:disabled),.primary:hover:not(:disabled){background:#144e41;color:white}
+.framebar,.tools{padding:11px 14px}
+.framebar{min-height:53px}.framebar button,.tools button,select{font-size:13px;padding:5px 10px}
+#picture{display:block;position:relative;cursor:zoom-in;width:100%;padding:0;background:#eef1ee;border-width:1px 0;border-radius:0;overflow:hidden}
+#shot{width:100%;height:auto;display:block}
+#point{position:absolute;width:30px;height:30px;border-radius:50%;border:3px solid #ea6622;box-shadow:0 0 0 2px #fff,0 0 0 9px #f276252e;transform:translate(-50%,-50%)}
+#seek{display:block;width:100%;margin:0;cursor:pointer}
+.seekrow{padding:14px 15px 0}
+.tools{gap:6px;justify-content:space-between}
+#play{min-width:77px}
+#prev,#next{font-size:16px;line-height:1.3}
+#caption{padding:0 15px 12px}
+.inspector{padding:17px}
+#action{font-size:18px;margin:9px 0 7px}
+#note{line-height:1.75}
+.divider{border-top:1px solid var(--line);padding-top:12px;margin-top:14px}
+#proof{display:grid;gap:5px;margin-top:9px}
+#proof .jump{padding:6px 8px;background:#f5f8f5}
+#proof .jump:hover{background:var(--mint)}
+.proofline{padding:5px 9px;background:#edf7ee;color:#145941;border-radius:6px;font-size:13px}
+.proofline.warn{background:#fff2df;color:var(--warm)}
+aside details{font-size:13px}
+summary{cursor:pointer;font-weight:600}
+details{margin-top:12px}
+details[open]>summary{margin-bottom:8px}
+#meta{padding:12px 16px}#meta summary{font-size:13px}
+pre{margin:6px 0 0;color:var(--muted);font:13px/1.58 Consolas,"Microsoft YaHei",monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.callout{background:#ffefdb;border-left:3px solid #c2692f;padding:10px 13px;border-radius:4px;color:#793a12;font-size:13px;margin-top:12px}
+#report{margin-top:30px}
+.reportGrid{margin-top:14px;display:grid;grid-template-columns:1.2fr 1fr;gap:14px;align-items:start}
+.block{padding:20px}.block h2,.block h3{margin-bottom:9px}
+.block p,.block li{line-height:1.85}
+.block li+li{margin-top:7px}
+.block ol,.block ul{padding-left:21px}
+.caseRow{display:flex;width:100%;gap:10px;align-items:center;text-align:left;border-radius:0;padding:12px 0;border-width:1px 0 0}
+.caseRow>span:nth-child(2){flex:1}
+.caseRow small{display:block;margin-top:3px}
+.caseRow:hover{padding-left:6px}
+#static{margin-top:15px}
+#search{padding:8px 11px;border:1px solid var(--line);border-radius:8px;max-width:100%;width:340px;color:var(--ink)}
+.searchrow{margin:12px 0}
+#filters button{font-size:13px}
+#filters [aria-pressed=true]{background:var(--ink);color:white}
+.comment{padding:12px 0;border-top:1px solid var(--line);margin:0}
+.comment summary{font-weight:500}
+.comment summary .badge,.comment summary code{margin-right:9px}
+.comment p{margin:9px 0 0 17px;color:#334c44}
+footer{margin-top:18px}
+dialog{padding:0;border:none;border-radius:14px;width:fit-content;max-width:96vw;max-height:98vh}
+dialog::backdrop{background:#0d211ed9}
+dialog img{display:block;width:100%;max-width:94vw;max-height:83vh;object-fit:contain}
+#mobileSteps{display:none}
+@media(max-width:1110px){
+.deck{grid-template-columns:minmax(0,1fr) minmax(255px,31%)}
+nav{display:none}#mobileSteps{display:block;margin:0 0 12px;width:100%;height:40px}
+main{padding:18px 2vw}
+}
+@media(max-width:770px){
+.deck,.reportGrid{grid-template-columns:minmax(0,1fr)}
+.mast,main{padding:13px}
+.mast .muted,.shortcut{display:none}
+.brand{font-size:14px}
+.tools,.framebar{padding:10px}
+.block{padding:15px}
+h2{font-size:17px}
+#step{font-size:12px}
+#filters{gap:5px}
+#filters button{padding:5px 9px}
+}
+@media print{nav,header,.tools,.seekrow,#mobileSteps,#meta,#point,#filters,.shortcut{display:none!important}.deck,.reportGrid{display:block}.block{margin-top:12px}.caseRow,.comment{break-inside:avoid}}
+</style>
+</head>
+<body>
+<header><div class="mast">
+<div class="row"><span class="logo"><svg width="23" height="23" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="2" y="4" width="20" height="16" rx="4"/><path d="M10 8.7v6.6l5-3.3z" fill="white"/></svg></span><span class="brand">验收回放</span><span class="muted" id="model"></span></div>
+<div class="row"><a href="#report">最终报告 ↓</a><a href="#static">静态审查</a></div>
+</div></header>
+<main>
+<section id="replay">
+<div class="bar intro">
+<div><div class="row"><h1 id="title"></h1><span id="result" class="badge"></span></div>
+<div class="muted" id="sub"></div></div><div class="row" id="metrics"></div>
+</div>
+<select id="mobileSteps" aria-label="跳转到步骤"></select>
+<div class="deck">
+<nav class="panel" aria-label="步骤导航"><h3>操作时间线</h3></nav>
+<div>
+<div class="panel">
+<div class="framebar"><strong id="viewLabel"></strong><div class="row"><button id="swap">查看操作后</button><button id="zoom">放大原图 ↗</button></div></div>
+<button id="picture" aria-label="放大截图"><img id="shot" alt="沙箱浏览器截图"><span id="point" hidden></span></button>
+<div class="seekrow"><input type="range" id="seek" min="0" value="0" aria-label="选择回放进度"></div>
+<div class="tools">
+<div class="row"><button id="prev" aria-label="上一步" title="上一步 ←">←</button><button id="play" class="primary">▶ 播放</button><button id="next" aria-label="下一步" title="下一步 →">→</button></div>
+<span id="step" class="mono"></span>
+<select id="speed" aria-label="每步播放时长"><option value="4500">慢速</option><option value="3000" selected>正常</option><option value="1500">快速</option></select>
+</div>
+<div id="caption" class="bar muted"><code id="filename"></code><span class="shortcut">← → 切换步骤　空格播放</span></div>
+</div>
+<details class="panel" id="meta"><summary>查看页面正文、按钮标签、网络请求与模型回执</summary><pre id="receipt"></pre></details>
+</div>
+<aside class="panel inspector" aria-live="polite">
+<div class="bar"><div class="eyebrow" id="stage"></div><span id="outcome" class="badge"></span></div>
+<h2 id="action"></h2><p id="note"></p>
+<div class="callout" id="recovery" hidden></div>
+<div id="warning" class="callout" hidden></div>
+<h3 class="divider" id="proofTitle"></h3><div id="proof"></div>
+<details id="goalBox" class="divider"><summary>用例与静态线索</summary><div id="goal"></div></details>
+</aside>
+</div>
+</section>
+<section id="report">
+<div class="bar"><div><div class="eyebrow">REVIEW / 01</div><h2>最终报告</h2></div><a href="#replay">回到回放 ↑</a></div>
+<div class="reportGrid">
+<div class="panel block"><h3>逐项验收</h3><p class="muted">点击条目跳至对应证据。通过表示已保存的断言成立。</p><div id="cases"></div><div id="reviewNotes"></div></div>
+<div class="panel block"><h3 id="summaryHeader">联合摘要</h3><p class="callout" id="facts"></p><p id="overview"></p>
+<details id="priorities"><summary>修复与补验建议</summary><ol></ol></details>
+<details id="limitations"><summary>模型列出的覆盖限制</summary><ul></ul></details>
+<details><summary>执行信息与来源</summary><pre id="identity"></pre></details>
+</div></div>
+</section>
+<section id="static" class="panel block">
+<div class="bar"><div><div class="eyebrow">REVIEW / 02</div><h2>静态审查意见</h2></div><div id="filters" class="row"></div></div>
+<p class="muted" id="scan"></p>
+<div class="row searchrow">
+<input type="search" id="search" placeholder="按文件、标题或建议搜索" aria-label="搜索静态审查意见">
+<span class="muted" id="matches" role="status"></span>
+</div>
+<div id="comments"></div>
+</section>
+<footer class="bar muted"><span>离线回放 · 播放速度为演示间隔，不代表真实操作耗时。</span><a href="#replay">回到回放 ↑</a></footer>
+</main>
+<dialog id="dialog"><div class="framebar"><code id="bigLabel"></code><div class="row"><a id="download">保存原图</a><button id="close">关闭 ×</button></div></div><img id="large" alt="原始截图"></dialog>
+<script type="application/json" id="data">@@DATA@@</script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const {run,execution,status,coverage,archived_summary,summary,calls,comments,findings,steps,cases,pages,notes,application,static:scan}=JSON.parse($("data").textContent);
+const channel={dom:"DOM 正文变化",control:"控件状态变化",http:"HTTP 响应",socket:"WebSocket 收发",model:"应用模型返回",sample:"随机页面内容核对"};
+const stages={plan:"规划",decision:"决策",verify:"独立核验",confirmation:"位置复核",sequence:"三帧复核"};
+const eventLabel=e=>[e.direction==="out"?"↑":"↓",e.path,e.type||"数据帧",e.size].join(" ");
+const pad=n=>String(n).padStart(2,"0");
+const label={plan:"首帧规划",click:"点击",verify:"核验结果",wait:"等待",rejected:"动作被拒绝",observe:"观察",fill:"填写",press:"按键",select:"选择",scroll_down:"向下滚动",scroll_up:"向上滚动",back:"返回",reload:"刷新",confirm:"请求确认",otp:"请求验证码",blocked:"无法继续"};
+const statuses={passed:"通过",assertion_failed:"断言失败",failed:"失败",incomplete:"未完成",not_run:"未执行",needs_input:"待确认",execution_error:"执行异常",rejected:"已拒绝",inconclusive:"未得出结论"};
+const severity={medium:"中",low:"低",high:"高",critical:"严重"};
+const add=(parent,tag,text,cls="")=>{
+  const item=document.createElement(tag);
+  item.className=cls;
+  item.textContent=text;
+  parent.append(item);
+  return item;
+};
+const jump=(parent,title,index,cls="jump")=>{
+  const button=add(parent,"button",title,cls);
+  button.disabled=index<0;
+  button.onclick=()=>{go(index); $("replay").scrollIntoView()};
+  return button;
+};
+const caseOf=s=>cases.find(c=>s.case===c.id);
+Object.assign(label,{hover:"悬停",wide:"切换宽屏",escape:"关闭遮挡"});
+const nameOf=s=>(s.recovery?"↪ ":"")+(label[s.action]||s.action)+(s.control?" · "+s.control:"");
+const net=r=>r.method+" "+r.path+"  →  "+(r.status??"未收到");
+const passed=cases.filter(c=>(c.sequence_status||c.status)==="passed").length;
+const revised=cases.some(c=>c.raw_status);
+const model=execution.browser_model;
+document.title=run.name+" · 验收回放";
+$("title").textContent=run.name;
+$("model").textContent=model+"   /   Playwright";
+$("result").textContent=revised?"复核后有待确认项":"联合审查"+(statuses[status]||status);
+$("result").classList.toggle("warn",status!=="passed");
+$("sub").textContent=run.project+"　/　"+new Date(run.started_at).toLocaleString("zh-CN",{hour12:false})+"　/　"+run.run_id.slice(0,8);
+for(const text of [passed+" / "+cases.length+" 项通过",Object.keys(pages).length+" 张截图",steps.filter(s=>!["observe","plan"].includes(s.action)).length+" 步决策",comments.length+" 条静态意见"]){
+  add($("metrics"),"span",text,"chip");
+}
+const nav=document.querySelector("nav");
+const buttons=steps.map((s,i)=>{
+  if(i&&steps[i-1].case!==s.case) add(nav,"div",caseOf(s).title,"group");
+  const b=add(nav,"button","");
+  b.dataset.issue=String(Boolean(i)&&s.status!=="passed");
+  add(b,"span",pad(i),"mono");
+  add(b,"span",nameOf(s));
+  b.onclick=()=>go(i);
+  add($("mobileSteps"),"option",pad(i)+" · "+nameOf(s)+(i?" / "+caseOf(s).title:"")).value=i;
+  return b;
+});
+let index=0,after=false,timer=null,frame;
+const seek=$("seek");
+seek.max=steps.length-1;
+const lines=xs=>xs.length?xs.join("\n"):"无";
+function display(){
+  const s=steps[index], goal=caseOf(s);
+  frame=after?s.result_frame:s.frame;
+  const page=pages[frame], response=pages[s.result_frame];
+  const api=calls.filter(c=>c.frame===s.frame);
+  const shot=$("shot");
+  const repeat=s.action==="verify"||s.action==="rejected";
+  $("viewLabel").textContent=after?(repeat?"重新观察的页面":"操作后的页面"):index?(s.action==="verify"?"核验截图":"决策时的页面"):"首页 · 规划输入";
+  $("swap").hidden=!response;
+  $("swap").textContent=repeat?(after?"返回原帧":"查看下一帧"):(after?"返回操作前":"查看操作后");
+  $("filename").textContent=frame+(page.viewport?" · "+page.viewport.width+"×"+page.viewport.height:"")+(s.point&&!after?"　橙圈标注目标控件":"");
+  $("point").hidden=true;
+  shot.onload=()=>{
+    if(s.point&&!after){
+      $("point").style.left=100*s.point.x/shot.naturalWidth+"%";
+      $("point").style.top=100*s.point.y/shot.naturalHeight+"%";
+      $("point").hidden=false;
+    }
+  };
+  shot.src=page.src;
+  shot.alt=frame+" "+nameOf(s);
+  $("step").textContent=pad(index)+" / "+pad(steps.length-1);
+  $("stage").textContent=index?"决策 "+pad(index)+" · "+s.action.toUpperCase():"00 · PLAN";
+  $("outcome").textContent=index?(statuses[s.status]||s.status):cases.length+" 个用例";
+  $("outcome").classList.toggle("warn",Boolean(index)&&s.status!=="passed");
+  $("action").textContent=nameOf(s);
+  $("note").textContent=index?(s.note||"未记录有效操作说明"):(execution.previous_run?"沿用上轮验收目标，结合本轮首页和静态线索补充用例。":"模型读取了项目说明、"+findings.length+" 条静态线索和首页截图。选择用例可跳到第一步。");
+  $("recovery").hidden=!s.recovery;
+  $("recovery").textContent=s.recovery?["↪ 纠偏依据",s.recovery.frame,s.recovery.reason,
+    s.recovery.new_controls?.length?"新出现的入口　"+s.recovery.new_controls.join("、"):""].filter(Boolean).join("　"):"";
+  $("warning").hidden=!notes[s.case]&&!s.error;
+  $("warning").textContent=[s.error,notes[s.case]].filter(Boolean).join(" ");
+  $("proof").replaceChildren();
+  $("goalBox").hidden=!goal;
+  $("goal").replaceChildren();
+  if(goal){
+    add($("goal"),"strong",goal.title);
+    add($("goal"),"p",goal.goal);
+    add($("goal"),"p","计划核验　"+[goal.outcome,...goal.expected,...goal.responses.map(net)].filter(Boolean).join(" · "),"muted");
+    for(const id of goal.finding_ids){
+      const found=findings.find(item=>item.id===id);
+      if(found)add($("goal"),"p",id+" · "+found.path+" #"+found.line+"　"+found.title,"muted");
+    }
+    add($("goal"),"code",s.evidence_id||goal.id);
+  }
+  if(!index){
+    $("proofTitle").textContent="模型生成的验收计划";
+    cases.forEach((item,n)=>jump($("proof"),pad(n+1)+"　"+(item.primary?"核心 · ":"")+item.title,steps.findIndex(a=>a.case===item.id)));
+  }else if(s.actual && s.expected){
+    $("proofTitle").textContent="程序核验 · "+s.frame;
+    if(s.sequence){
+      const review=s.sequence.check.actual;
+      add($("proof"),"strong","另行复核 · 保留现场判定","proofline");
+      add($("proof"),"p",review.judge.observation);
+      if(s.sequence.citation_review)add($("proof"),"p",s.sequence.citation_review.observation);
+      s.sequence.frames.forEach((file,i)=>jump($("proof"),["开始","中间","恢复"][i]+" · "+file,steps.findIndex(a=>a.frame===file)));
+    }
+    if(s.actual.middle_frame)jump($("proof"),"查看中间帧 · "+s.actual.middle_frame,steps.findIndex(a=>a.frame===s.actual.middle_frame));
+    if(s.actual.judge){
+      const judge=s.actual.judge;
+      const confirmation=s.actual.confirmation;
+      if(confirmation){
+        add($("proof"),"strong","位置复核 · "+(confirmation.verdict==="met"?"已确认":"证据不足"),
+            confirmation.verdict==="met"?"proofline":"proofline warn");
+        add($("proof"),"small",[confirmation.region_id,confirmation.surface,confirmation.quote].filter(Boolean).join("　"));
+        add($("proof"),"p",confirmation.observation);
+      }
+      add($("proof"),"strong","初次评估 · "+({met:"目标达成",not_met:"结果不符",uncertain:"尚不确定"}[judge.verdict]));
+      add($("proof"),"p",judge.observation);
+      if(judge.visual)add($("proof"),"small","截图对照　"+judge.visual);
+      for(const key of s.expected.proof){
+        const ok=Boolean(s.actual.proof[key]);
+        add($("proof"),"div",(ok?"✓　":"缺少　")+channel[key]+(judge.refs.includes(key)?" · 已引用":""),ok?"proofline":"proofline warn");
+      }
+      const details=add($("proof"),"details","");
+      add(details,"summary","查看各项证据");
+      add(details,"pre",JSON.stringify(s.actual.proof,null,2));
+    }
+    for(const t of s.expected.text){
+      const missing=s.actual.missing.includes(t);
+      add($("proof"),"div",(missing?"正文未匹配　":"✓　")+t,missing?"proofline warn":"proofline");
+      const match=pages[s.frame].buttons.find(b=>b.label===t);
+      if(missing&&match)add($("proof"),"small","同帧按钮 #"+match.id+" 的标签与预期相同。原断言只核对正文。");
+    }
+    s.expected.responses.forEach((check,n)=>{
+      const actual=s.actual.responses[n];
+      const ok=actual?.status===check.status;
+      add($("proof"),"div",(ok?"✓　":"预期　")+net(check)+(ok?"":" · 实际 "+(actual?.status??"未收到")),ok?"proofline":"proofline warn");
+    });
+  }else{
+    $("proofTitle").textContent=response?"操作后采集的请求":"本帧采集的请求";
+    const result=response||page;
+    if(!result.requests.length)add($("proof"),"small","未记录新请求");
+    for(const r of result.requests)add($("proof"),"div",net(r),r.status>=400?"proofline warn":"proofline");
+    for(const e of (result.sockets||[]).slice(-5))add($("proof"),"small",eventLabel(e));
+    if(response)add($("proof"),"small","结果帧　"+s.result_frame);
+    for(const error of result.console_errors)add($("proof"),"div",error,"proofline warn");
+  }
+  const info=api.map(c=>[stages[c.stage]+" · "+(c.returned_model||c.model)+" · HTTP "+(c.http_status??"未知")+" · "+(c.usage?.total_tokens??"—")+" tokens",c.response_id].join("\n"));
+  $("receipt").textContent=[
+    "本步模型输入　"+s.frame,lines(info),"当前显示　"+frame+"　"+page.path,"SHA-256　"+page.sha256,
+    "\n请求记录",lines(page.requests.map(r=>net(r)+"  "+JSON.stringify(r))),"\nWebSocket",lines((page.sockets||[]).map(eventLabel)),
+    "\n控制台错误",lines(page.console_errors),"\n按钮与状态",lines(page.buttons.map(b=>JSON.stringify(b))),
+    "\n可见区域与图标",lines((page.regions||[]).map(r=>JSON.stringify(r))),"\n可见文本",page.text
+  ].join("\n");
+  $("prev").disabled=!index;
+  $("next").disabled=index===steps.length-1;
+  seek.value=index;
+  $("mobileSteps").value=index;
+  buttons.forEach((b,i)=>b.setAttribute("aria-current",i===index?"true":"false"));
+  const active=buttons[index].getBoundingClientRect(), bounds=nav.getBoundingClientRect();
+  if(active.top<bounds.top+8||active.bottom>bounds.bottom-8)nav.scrollTop+=active.top-bounds.top-bounds.height/2;
+}
+function stop(){
+  clearInterval(timer);
+  timer=null;
+  $("play").textContent="▶ 播放";
+}
+function go(n){
+  stop();
+  index=Math.max(0,Math.min(steps.length-1,n));
+  after=false;
+  display();
+}
+function play(){
+  if(timer){stop();return}
+  if(index===steps.length-1)go(0);
+  $("play").textContent="Ⅱ 暂停";
+  timer=setInterval(()=>{
+    if(index<steps.length-1){index++;after=false;display()}
+    if(index===steps.length-1)stop();
+  },Number($("speed").value));
+}
+$("speed").onchange=()=>{if(timer){stop();play()}};
+$("play").onclick=play;
+$("next").onclick=()=>go(index+1);
+$("prev").onclick=()=>go(index-1);
+$("swap").onclick=()=>{stop();after=!after;display()};
+seek.oninput=()=>go(Number(seek.value));
+$("mobileSteps").onchange=()=>go(Number($("mobileSteps").value));
+$("picture").onclick=$("zoom").onclick=()=>{
+  stop();
+  $("large").src=pages[frame].src;
+  $("download").href=pages[frame].src;
+  $("download").download=frame;
+  $("bigLabel").textContent=frame;
+  $("dialog").showModal();
+};
+$("close").onclick=()=>$("dialog").close();
+document.querySelectorAll('a[href^="#"]').forEach(a=>a.onclick=stop);
+document.addEventListener("keydown",e=>{
+  if($("dialog").open||e.altKey||e.ctrlKey||e.metaKey||/^(INPUT|SELECT)$/.test(e.target.tagName))return;
+  if(e.key==="ArrowRight")go(index+1);
+  else if(e.key==="ArrowLeft")go(index-1);
+  else if(e.code==="Space"&&!e.target.closest("button,summary,a"))play();
+  else return;
+  e.preventDefault();
+});
+display();
+cases.forEach((c,i)=>{
+  const positions=[s=>s.sequence,s=>s.actual,s=>true].map(test=>steps.findLastIndex(s=>s.case===c.id&&test(s)));
+  const pos=positions.find(index=>index>=0)??-1;
+  const b=jump($("cases"),"",pos,"caseRow");
+  add(b,"span",pad(i+1),"mono");
+  const title=add(b,"span",c.title);
+  if(c.source)add(title,"small","项目依据　"+c.source);
+  const step=steps[pos];
+  const expected=step?.expected;
+  if(expected)add(title,"small",[expected.outcome,...expected.text,...expected.responses.map(net)].filter(Boolean).join(" · "));
+  if(step?.sequence)add(title,"small","三帧复核　"+step.sequence.check.actual.judge.observation);
+  else if(step?.actual?.judge)add(title,"small",(step.actual.confirmation||step.actual.judge).observation);
+  if(notes[c.id])add(title,"small",notes[c.id],"callout");
+  add(b,"span",c.sequence_status==="passed"?"复核通过":c.raw_status?"证据不足":statuses[c.status]||c.status,
+      (c.sequence_status||c.status)==="passed"?"badge":"badge warn");
+});
+for(const note of notes.review||[])add($("reviewNotes"),"div",note,"callout");
+$("summaryHeader").textContent=(summary.model||"模型")+(revised?" · 复核前的现场摘要":" · 联合摘要原文");
+if(archived_summary){
+  const block=document.createElement("details");
+  add(block,"summary","归档联合报告 · 第 "+archived_summary.version+" 版");
+  const saved=add(block,"pre",archived_summary.text);
+  saved.style.whiteSpace="pre-wrap";
+  saved.style.overflowWrap="anywhere";
+  $("overview").before(block);
+}
+if(revised)add($("summaryHeader"),"div","本段保留现场初判。最终状态请以逐项验收中的位置复核为准。","callout");
+const failed=cases.filter(c=>["assertion_failed","failed"].includes(c.status)).length;
+$("facts").textContent="按用例记录，"+passed+" 项通过，"+failed+" 项断言失败，"+(cases.length-passed-failed)+" 项未完成。"+
+  (coverage?"必测 "+coverage.required+" 项，必测或执行缺口 "+coverage.missing.length+" 项，补充缺口 "+coverage.optional_missing.length+" 项。":"历史记录未标注必测范围。");
+$("overview").textContent=summary.summary||"本次未生成联合摘要。";
+for(const id of ["priorities","limitations"]){
+  const items=summary[id]||[];
+  $(id).hidden=!items.length;
+  for(const text of items)add($(id).lastElementChild,"li",text);
+}
+$("identity").textContent=[
+  "运行　"+run.run_id+" / "+run.attempt,
+  "沙箱　"+execution.sandbox_id,
+  "回收　"+(execution.sandbox_destroyed?"已销毁":"未确认"),
+  "版本　"+(execution.commit||"工作区代码"),
+  "视觉请求　"+calls.filter(c=>c.http_status===200).length+" / "+calls.length+" 次 HTTP 200",
+  application&&"被测应用的模型调用　"+application.calls.map(c=>"#"+c.seq+" · HTTP "+(c.http_status||"—")+" · "+(c.tools||[]).join(" ")+" · "+(c.response_id||c.error)).join("\n"),
+  "运行环境　"+Object.entries(execution.runtime||{}).map(pair=>pair.join(" ")).join(" · "),
+  "源码 SHA-256　"+execution.source_sha256,
+  "计划 SHA-256　"+execution.test_sha256,
+  "导出前已校验浏览器记录和 "+Object.keys(pages).length+" 个截图文件的 SHA-256。",
+  notes.history
+].filter(Boolean).join("\n");
+$("scan").textContent=[
+  "已审查 "+scan.files_reviewed+(scan.files_selected?"/"+scan.files_selected:"")+" 个文件",
+  scan.chunks_total && "完成 "+scan.chunks_reviewed+"/"+scan.chunks_total+" 个分块",
+  scan.rejected_comments && "有 "+scan.rejected_comments+" 条意见未通过源码引用校验",
+  "保留 "+comments.length+" 条模型意见。展开查看原文和建议，是否构成缺陷仍需结合需求核实。"
+].filter(Boolean).join("，");
+function filterBy(level){
+  $("comments").replaceChildren();
+  for(const button of $("filters").children)button.setAttribute("aria-pressed",button.value===level?"true":"false");
+  const term=$("search").value.trim().toLowerCase();
+  const matches=comments.filter(c=>(!level||c.severity===level)&&
+    [c.path,c.title,c.category,c.content,c.suggestion].join(" ").toLowerCase().includes(term));
+  $("matches").textContent="显示 "+matches.length+" / "+comments.length+" 条";
+  for(const item of matches){
+    const card=add($("comments"),"details","","comment");
+    const line=add(card,"summary","");
+    add(line,"span",severity[item.severity]||item.severity,item.severity==="low"?"chip":"badge warn");
+    add(line,"code",item.path+" #"+item.start_line);
+    add(line,"span",item.title);
+    add(card,"p",item.content);
+    if(item.suggestion)add(card,"p","建议　"+item.suggestion);
+  }
+}
+for(const level of ["",...new Set(comments.map(c=>c.severity))]){
+  const count=comments.filter(c=>!level||c.severity===level).length;
+  const button=add($("filters"),"button",(level?severity[level]||level:"全部")+" "+count);
+  button.value=level;
+  button.onclick=()=>filterBy(level);
+}
+$("search").oninput=()=>filterBy($("filters").querySelector('[aria-pressed="true"]').value);
+filterBy("");
+</script>
+</body>
+</html>
