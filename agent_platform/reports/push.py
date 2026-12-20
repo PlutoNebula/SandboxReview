@@ -1,5 +1,7 @@
 """Keep incremental review coverage separate from per-case regression findings."""
 
+from agent_platform.reports.comparison import has_comparison_gap
+
 
 def merge_push(report, scan):
     diff = scan.get("diff", {})
@@ -30,7 +32,7 @@ def merge_push(report, scan):
     for row in report["results"]:
         must = any((row.get(side) or {}).get("required", True) for side in ("base", "head"))
         required += int(must)
-        if row["status"] in {"inconclusive", "input_changed"}:
+        if has_comparison_gap(row):
             (gaps if must else optional).append(row["id"])
     if not required:
         gaps.append("plan")

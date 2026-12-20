@@ -12,27 +12,70 @@ def assertions(case):
     return {step["id"]: step for step in case["steps"] if "expected" in step}
 
 
-def compare_case(base, head):
+# The legacy case status represents the highest-priority observation. All
+# matched assertions stay in execution order, including simultaneous failures.
+PRIORITY = ("regression_candidate", "failure_changed", "existing_failure",
+            "input_changed", "inconclusive", "recovered", "passed")
+
+
+def _same_value(left, right):
+    # JSON booleans and numbers have different meanings even when True == 1.
+    return type(left) is type(right) and left == right
+
+
+def _assertion_status(left, right):
+    if not left or not right or left.get("status") not in COMPARABLE or right.get("status") not in COMPARABLE:
+        return "inconclusive"
+    if not _same_value(left["expected"], right["expected"]):
+        return "input_changed"
+    if left["status"] == "passed":
+        return "passed" if right["status"] == "passed" else "regression_candidate"
+    if right["status"] == "passed":
+        return "recovered"
+    if "actual" not in left or "actual" not in right:
+        return "inconclusive"
+    return "existing_failure" if _same_value(left["actual"], right["actual"]) else "failure_changed"
+
+
+def _observation(step):
+    if step is None:
+        return None
+    return {field: step[field] for field in ("id", "evidence_id", "status", "expected", "actual") if field in step}
+
+
+def _compare(base, head):
     if not base or not head or base["status"] not in COMPARABLE or head["status"] not in COMPARABLE:
-        return "inconclusive", None
+        return "inconclusive", None, []
+    if not base.get("input_sha256") or not head.get("input_sha256"):
+        return "inconclusive", None, []
     if base["input_sha256"] != head["input_sha256"]:
-        return "input_changed", None
+        return "input_changed", None, []
     left, right = assertions(base), assertions(head)
-    if not left or not right:
-        return "inconclusive", None
-    for key in left.keys() & right.keys():
-        if left[key]["expected"] != right[key]["expected"]:
-            return "input_changed", key
-    failed_base = next((key for key, step in left.items() if step["status"] == "assertion_failed"), None)
-    failed_head = next((key for key, step in right.items() if step["status"] == "assertion_failed"), None)
-    if failed_head and not failed_base:
-        return ("regression_candidate" if failed_head in left else "inconclusive"), failed_head
-    if failed_base and not failed_head:
-        return ("recovered" if failed_base in right else "inconclusive"), failed_base
-    if failed_base and failed_head:
-        same = failed_base == failed_head and left[failed_base].get("actual") == right[failed_head].get("actual")
-        return ("existing_failure" if same else "failure_changed"), failed_head
-    return ("passed" if left.keys() == right.keys() else "inconclusive"), None
+    details = []
+    for key in dict.fromkeys([*left, *right]):
+        before, after = left.get(key), right.get(key)
+        details.append({"id": key, "status": _assertion_status(before, after),
+                        "base": _observation(before), "head": _observation(after)})
+    if not details:
+        return "inconclusive", None, []
+    primary = min(details, key=lambda item: PRIORITY.index(item["status"]))
+    status = primary["status"]
+    return status, primary["id"] if status not in {"passed", "inconclusive"} else None, details
+
+
+def compare_case(base, head):
+    """Keep the two-value API for existing callers."""
+    status, assertion, _ = _compare(base, head)
+    return status, assertion
+
+
+def has_comparison_gap(result):
+    gaps = {"input_changed", "inconclusive"}
+    return result["status"] in gaps or any(item["status"] in gaps for item in result.get("assertions", ()))
+
+
+def assertion_counts(results):
+    return dict(Counter(item["status"] for row in results for item in row.get("assertions", ())))
 
 
 def comparisons(sides):
@@ -44,14 +87,16 @@ def comparisons(sides):
     results = []
     for case_id in dict.fromkeys([*base, *head]):
         left, right = base.get(case_id), head.get(case_id)
-        status, assertion = compare_case(left, right)
+        status, assertion, details = _compare(left, right)
         results.append({"id": case_id, "title": (left or right)["title"], "status": status, "assertion": assertion,
-                        "base": left, "head": right})
+                        "assertions": details, "base": left, "head": right})
     return results
 
 
 def final_status(sides, results):
     counts = Counter(item["status"] for item in results)
+    if "single" not in sides and any(map(has_comparison_gap, results)):
+        return "inconclusive", dict(counts)
     if counts.keys() & {"regression_candidate", "assertion_failed", "failure_changed", "existing_failure"}:
         return "failed", dict(counts)
     complete = all(side["status"] in COMPARABLE and side["sandbox_destroyed"] for side in sides.values())

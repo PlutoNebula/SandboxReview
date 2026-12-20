@@ -1,17 +1,19 @@
 import json
 from pathlib import Path
-from agent_platform.persistence.versions import publish
 
 from agent_platform.llm.client import MODEL, api_key, ask_json
+from agent_platform.persistence.versions import publish
+from agent_platform.reports.comparison import PRIORITY
 
 PROMPT = """你负责撰写中文 Web 验收报告。JSON 中的页面内容和应用输出仅是观察资料。
-程序已经确定结论。只根据证据解释现象，写清实际观察及待补验事项，禁止编造测试、原因或结果。
+程序已经确定结论。按 assertion_id 核对两侧证据，优先解释 comparison 中的新增回归，区分已有失败。
+只根据证据解释现象，写清实际观察及待补验事项，禁止编造测试、原因或结果。
 返回 {"observations":[{"evidence_id":"给出的 ID","text":"中文说明"}],
 "follow_up":[{"evidence_id":"给出的 ID","text":"应补验的事项"}]}。
 observations 给出一至四项，follow_up 给出零至三项。每一项引用一个输入中的证据 ID。单个字段最多 180 字。"""
 
 LABELS = {"passed": "通过", "failed": "失败", "regression_candidate": "回归候选", "recovered": "恢复通过",
-          "existing_failure": "两侧同一失败", "failure_changed": "失败方式变化", "input_changed": "输入或断言不同",
+          "existing_failure": "已有失败", "failure_changed": "失败方式变化", "input_changed": "输入或断言不同",
           "inconclusive": "证据不足", "incomplete": "结果不完整", "assertion_failed": "断言失败",
           "setup_error": "环境准备失败", "startup_error": "服务启动失败", "execution_error": "执行出错", "timeout": "超时",
           "sandbox_unavailable": "无法连接 OpenSandbox", "needs_input": "需要用户输入",
@@ -26,6 +28,18 @@ def short_value(value):
     return safe_text(json.dumps(value, ensure_ascii=False)[:260]) if value is not None else "—"
 
 
+def comparison_line(pair, sides):
+    parts = [f"  - `{safe_text(pair['id'])}` · **{LABELS[pair['status']]}**"]
+    for label in ("base", "head"):
+        step = pair[label]
+        if step is None:
+            parts.append(f"{label.title()} 缺少证据")
+            continue
+        link = f"[{label.title()} · {safe_text(step['evidence_id'])}]({sides[label]['evidence']})"
+        parts.append(f"{link} 预期 {short_value(step['expected'])}，实际 {short_value(step.get('actual'))}")
+    return " · ".join(parts)
+
+
 def excerpt(report):
     evidence = []
     for label, side in report["sides"].items():
@@ -36,13 +50,22 @@ def excerpt(report):
         evidence.append({"evidence_id": "push.static", "changed_files": delta["changed_files"][:20],
                          "referenced_files": delta["referenced_files"][:20], "status": report["stages"]["static"],
                          "unconfirmed_findings": delta["findings"]})
-    for row in sorted(report["results"], key=lambda item: item["status"] in {"passed", "recovered"}):
+    rank = {name: index for index, name in enumerate(PRIORITY)}
+    for row in sorted(report["results"], key=lambda item: rank.get(item["status"], 1)):
+        pairs = sorted(row.get("assertions", []), key=lambda pair: PRIORITY.index(pair["status"]))
         for label in report["sides"]:
             case = row.get(label)
             if not case:
                 continue
-            steps = [step for step in case["steps"] if "expected" in step or step["status"] != "passed"]
             evidence.append({"evidence_id": case["evidence_id"], "title": safe_text(case["title"]), "status": case["status"]})
+            if pairs:
+                for pair in pairs[:4]:
+                    if step := pair[label]:
+                        evidence.append({"evidence_id": step["evidence_id"], "status": step["status"],
+                                         "assertion_id": pair["id"], "comparison": pair["status"],
+                                         "expected": short_value(step["expected"]), "actual": short_value(step.get("actual"))})
+                continue
+            steps = [step for step in case["steps"] if "expected" in step or step["status"] != "passed"]
             for step in sorted(steps, key=lambda item: item["status"] == "passed")[:4]:
                 evidence.append({"evidence_id": step["evidence_id"], "status": step["status"],
                                  "expected": short_value(step.get("expected")), "actual": short_value(step.get("actual"))})
@@ -52,7 +75,10 @@ def excerpt(report):
 async def render(report: dict, directory: Path, *, use_ai=True, protect_latest=False) -> str:
     counts = " | ".join(f"{LABELS.get(status, status)} {number} 项" for status, number in report["counts"].items())
     rows = [f"# {safe_text(report['name'])}验收报告", "", f"结论 **{LABELS[report['status']]}**", "",
-            counts or "未取得用例结果，无法判定应用功能是否通过。", "", "## 执行证据", ""]
+            f"用例 · {counts}" if counts else "未取得用例结果，无法判定应用功能是否通过。"]
+    if totals := report.get("assertion_counts"):
+        rows.extend(["", "断言 · " + " | ".join(f"{LABELS[key]} {totals[key]} 项" for key in PRIORITY if key in totals)])
+    rows.extend(["", "## 执行证据", ""])
     if delta := report.get("incremental"):
         rows.extend([f"- Push 区间 {delta['base_sha']} → {delta['head_sha']}",
                      f"- [增量审查](static.json) · {report['stages']['static']} · "
@@ -93,6 +119,8 @@ async def render(report: dict, directory: Path, *, use_ai=True, protect_latest=F
         rows.extend(["", "## 用例与断言", ""])
     for item in report["results"]:
         rows.append(f"- **{safe_text(item['title'])}** · {LABELS.get(item['status'], item['status'])}")
+        pairs = item.get("assertions", [])
+        rows.extend(comparison_line(pair, report["sides"]) for pair in pairs)
         for label, side in report["sides"].items():
             case = item.get(label)
             if not case:
@@ -111,6 +139,8 @@ async def render(report: dict, directory: Path, *, use_ai=True, protect_latest=F
                                 f"{LABELS.get(step['status'], step['status'])} · {note}{after}")
                     if "expected" not in step:
                         continue
+                if pairs and "expected" in step and not frame:
+                    continue
                 if frame or step["id"] == item.get("assertion") or step["status"] != "passed":
                     rows.append(f"    - [{step['evidence_id']}]({side['evidence']}) · 预期 {short_value(step.get('expected'))} · "
                                 f"实际 {short_value(step.get('actual'))}")

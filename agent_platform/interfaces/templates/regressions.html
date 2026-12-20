@@ -51,7 +51,7 @@ const states = {queued:'排队',running:'执行中',finished:'已完成',failed:
   assertion_failed:'断言失败',regression_candidate:'回归候选',startup_error:'服务启动失败',setup_error:'准备失败',
   sandbox_unavailable:'无法连接 OpenSandbox',
   inconclusive:'证据不足',incomplete:'结果不完整',input_changed:'输入或断言不同',timeout:'超时',recovered:'恢复通过',
-  execution_error:'执行出错',existing_failure:'两侧同一失败',failure_changed:'失败方式变化'};
+  execution_error:'执行出错',existing_failure:'已有失败',failure_changed:'失败方式变化'};
 
 function element(tag, value, parent) {
   const node = document.createElement(tag);
@@ -105,13 +105,28 @@ function drawReport(job, report) {
       const observation = item[label];
       const cell = element('td', observation ? (states[observation.status] || observation.status) : '—', row);
       if (!observation) continue;
-      for (const step of observation.steps.filter(step => item.assertion === step.id || observation.comparison_step === step.id || step.status !== 'passed')) {
+      for (const step of observation.steps.filter(step => item.assertions?.length
+        ? step.status !== 'passed' && !('expected' in step)
+        : item.assertion === step.id || observation.comparison_step === step.id || step.status !== 'passed')) {
         element('p', `${step.id} · 预期 ${JSON.stringify(step.expected ?? null)} · 实际 ${JSON.stringify(step.actual ?? null)}`, cell);
       }
       for (const file of observation.attachments) {
         if (job.sides[label]?.artifacts[file]?.status === 'saved') {
           link(cell, file.endsWith('.zip') ? 'Trace' : file, `${api}/${runId}/artifacts/${label}/${encodeURIComponent(file)}`);
         }
+      }
+    }
+    for (const pair of item.assertions || []) {
+      const detail = element('tr', '', body);
+      const name = element('th', pair.id, detail);
+      const status = element('p', states[pair.status] || pair.status, name);
+      if (pair.status === 'regression_candidate') status.className = 'error';
+      for (const label of ['base','head']) {
+        const step = pair[label];
+        const cell = element('td', step ? states[step.status] || step.status : '缺少证据', detail);
+        if (!step) continue;
+        element('p', '预期 ' + JSON.stringify(step.expected), cell);
+        element('p', '实际 ' + ('actual' in step ? JSON.stringify(step.actual) : '—'), cell);
       }
     }
   }

@@ -52,6 +52,10 @@ Start-Process "$server$($job.view)"
 
 任务将两侧分别保存到 `reports/<项目ID>/<运行ID>/<尝试编号>/<single|base|head>/`。`evidence.json` 包含源码与用例哈希、依赖清单、过程日志和附件索引。`artifacts/` 保存原始浏览器 JSON、截图和失败 Trace。尝试目录中的 `report.json` 保存程序判定，`summary.md` 可引用证据 ID 复核。DeepSeek 返回有效引用时补充自然语言说明，超时、不可用或引用无效时保留结构化中文报告。历史报告路径继续可读。
 
+双版本报告区分用例和断言。`counts` 按用例计数，`assertion_counts` 按断言计数。`results[].assertions[]` 按 ID 对齐 Base 和 Head，每条保留判定、预期、实际值和证据 ID。原有的 `status` 和 `assertion` 仍表示用例的主要结论和对应断言，新增回归优先展示。
+
+例如，同一用例的页面金额在两版都错，接口金额只有新版出错。该用例计一次回归候选，明细同时列出页面的 `existing_failure` 和接口的 `regression_candidate`。缺少匹配断言或预期不一致时保留补验项。视觉探索只比较每侧最终生效的核验，避免把重试过程重复计入结果。
+
 运行目录中的 `manifest.json` 记录原始文件的相对路径、大小和 SHA-256。`combined.md` 展示联合判定、必测与补充范围，`combined.json` 记录模型原文，`static.json` 保存静态结果。`summary.md` 是动态或双版本摘要。查看异常时先查各侧 `evidence.json` 的阶段与进程，再核对 `artifacts/` 中对应帧和失败 Trace。报告以程序判定为准。
 
 使用 `uv run --locked file_agent.py report-text "reports/<项目>/<运行>/<尝试>/report.json"` 重新生成动态摘要，传 `combined.json` 更新联合摘要。命令只读取归档，保留原 JSON、截图及当时的离线回放。`*.v0001.md` 等为历史版本，`*.versions.json` 记录模型、时间和校验值，默认文件指向最新发布内容。模型不可用时首次运行生成结构化简版，重新生成失败保留已有版本。

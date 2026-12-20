@@ -8,7 +8,7 @@ from agent_platform.execution.project_run import run_side
 from agent_platform.persistence.archive import inventory
 from agent_platform.projects.config import Profile, inside
 from agent_platform.projects.source import commit_at
-from agent_platform.reports.comparison import comparisons, final_status
+from agent_platform.reports.comparison import assertion_counts, comparisons, final_status
 from agent_platform.reports.project_markdown import render
 from agent_platform.reports.storage import write_json
 from agent_platform.reports.push import merge_push
@@ -87,6 +87,8 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
     results = comparisons(sides)
     status, counts = final_status(sides, results)
     report.update(status=status, counts=counts, results=results, finished_at=datetime.now(timezone.utc).isoformat())
+    if "single" not in sides:
+        report["assertion_counts"] = assertion_counts(results)
     if push_scan is not None:
         scan = await push_scan
         write_json(directory / "static.json", scan)

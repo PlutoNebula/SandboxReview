@@ -72,7 +72,8 @@ class OperationResult:
 
     def fields(self):
         result = {name: self.data[name] for name in (
-            "incremental", "coverage", "confirmed_failures", "summary_status", "cleanup", "stages", "sides", "run_id", "attempt"
+            "incremental", "coverage", "assertion_counts", "confirmed_failures", "summary_status",
+            "cleanup", "stages", "sides", "run_id", "attempt"
         ) if name in self.data}
         result["verdict"] = None if self.outcome == "preview" else self.outcome
         return result
