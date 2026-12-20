@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 
 from agent_platform.dynamic.manifests import validate_spec
-from agent_platform.reports.kinds import report_type
+from agent_platform.reporting.kinds import report_type
 from agent_platform.static.grouping import ScanOptions, group_sources
 from agent_platform.static.sources import discover_candidates
 

@@ -16,8 +16,8 @@ from opensandbox.sandbox import Sandbox
 
 from agent_platform.memory import Memory
 from agent_platform.paths import EVENT_FILE, RUN_REPORT_DIR, resolve_workspace_path
-from agent_platform.reports.execution import summarize_run
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.execution import summarize_run
+from agent_platform.reporting.storage import write_json
 from agent_platform.sandbox.execution import RUN_TIMEOUT_SECONDS, sandbox_error
 from agent_platform.sandbox.lifecycle import (
     DEFAULT_SANDBOX_DIR,

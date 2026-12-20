@@ -13,7 +13,7 @@ from agent_platform.llm.routing import route
 from agent_platform.memory import Memory
 from agent_platform.paths import BROWSER_REPORT_DIR as DEFAULT_REPORT_DIR
 from agent_platform.paths import STATE_FILE
-from agent_platform.reports.markdown import render_report
+from agent_platform.reporting.markdown import render_report
 from agent_platform.static.grouping import ScanOptions
 from agent_platform.interfaces.agent import execute_session, resolve_agent_action, show_json
 from agent_platform.interfaces.cli import parse_args, task_from_args
@@ -49,7 +49,7 @@ async def execute_report(agent: FileAgent, action: str, args: argparse.Namespace
             )
             agent.memory.remember(last_browser_report=str(report))
         case "export-replay":
-            from agent_platform.reports.replay import export_replay
+            from agent_platform.reporting.replay import export_replay
             print(export_replay(agent.local_path(args.path), args.version))
         case "report-text":
             natural = await render_report(agent.local_path(args.path))

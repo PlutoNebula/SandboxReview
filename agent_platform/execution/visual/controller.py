@@ -13,7 +13,7 @@ from agent_platform.execution.visual.interaction import consult
 from agent_platform.execution.visual.planning import DECIDE, RECOVER, Decision, make_plan
 from agent_platform.execution.visual.recovery import Exploration
 from agent_platform.llm.vision import clean
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 
 __all__ = ["evaluate", "run_case", "run_visual"]
 

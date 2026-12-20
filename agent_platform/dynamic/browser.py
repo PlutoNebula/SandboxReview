@@ -10,7 +10,7 @@ from opensandbox.sandbox import Sandbox
 
 from agent_platform.dynamic.probes.browser_probe import in_scope, origin_of
 from agent_platform.llm.client import MODEL, api_key, ask_json
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 from agent_platform.sandbox.lifecycle import (
     SandboxRecords,
     save_sandbox_snapshot,

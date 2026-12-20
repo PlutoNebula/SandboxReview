@@ -40,15 +40,17 @@ class Change:
     status: str
     old_path: str | None
     changed: set[int] = field(default_factory=set)
+    preimage: dict[int, str] = field(default_factory=dict)
     postimage: dict[int, str] = field(default_factory=dict)
     hunks: list[dict] = field(default_factory=list)
     deletions: int = 0
 
-    def validate(self, source: Source) -> None:
-        if any(line > len(source.lines) or source.lines[line - 1] != text
-               for line, text in self.postimage.items()) or any(
-                   h["new_start"] > len(source.lines) for h in self.hunks if not h["new_count"]):
-            raise ValueError(f"diff 与当前工作树不匹配，请重新生成差异文件：{self.path}")
+    def validate(self, source: Source, side="head") -> None:
+        image, prefix = (self.preimage, "old") if side == "base" else (self.postimage, "new")
+        if any(line > len(source.lines) or source.lines[line - 1] != text for line, text in image.items()) or any(
+            h[prefix + "_start"] > len(source.lines) for h in self.hunks if not h[prefix + "_count"]
+        ):
+            raise ValueError(f"补丁与 {side} 源码不匹配，请重新生成差异文件 {source.path}")
 
     def ranges(self) -> list[list[int]]:
         result = []
@@ -67,7 +69,9 @@ def read_hunk(lines: list[str], index: int, change: Change) -> int:
     old, removed, new, added = (int(n) if n is not None else 1 for n in match.groups())
     if (not old and removed) or (not new and added):
         raise ValueError("diff 分块起始行无效。")
-    change.hunks.append({"old_start": old, "old_count": removed, "new_start": new, "new_count": added})
+    rows = []
+    change.hunks.append({"old_start": old, "old_count": removed, "new_start": new, "new_count": added,
+                         "lines": rows})
     index += 1
     while removed or added:
         if index >= len(lines):
@@ -78,15 +82,23 @@ def read_hunk(lines: list[str], index: int, change: Change) -> int:
             continue
         if not row or row[0] not in " +-":
             raise ValueError(f"diff 内容不完整，第 {index} 行。")
-        if row[0] != "+":
+        op = row[0]
+        text = row[1:]
+        rows.append({"index": len(rows), "op": op, "base": old if op != "+" else None, "head": new if op != "-" else None,
+                     "text": text})
+        if op != "+":
+            if old in change.preimage:
+                raise ValueError("diff 的旧版分块重叠。")
+            change.preimage[old] = text.removeprefix("\ufeff") if old == 1 else text
+            old += 1
             removed -= 1
-        if row[0] == "-":
+        if op == "-":
             change.deletions += 1
         else:
             if new in change.postimage:
-                raise ValueError("diff 分块重复或重叠。")
-            change.postimage[new] = row[1:].removeprefix("\ufeff") if new == 1 else row[1:]
-            if row[0] == "+":
+                raise ValueError("diff 的新版分块重叠。")
+            change.postimage[new] = text.removeprefix("\ufeff") if new == 1 else text
+            if op == "+":
                 change.changed.add(new)
             new += 1
             added -= 1

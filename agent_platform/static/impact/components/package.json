@@ -1,0 +1,10 @@
+{
+  "private": true,
+  "name": "sandboxreview-components",
+  "version": "1.0.0",
+  "dependencies": {
+    "@vue/compiler-sfc": "3.5.48",
+    "@vue/compiler-dom": "3.5.48",
+    "svelte": "5.62.0"
+  }
+}

@@ -37,6 +37,12 @@ class RegressionJob(Submission):
     check_id: int | None
     notify_error: str | None
     sides: dict[str, dict] = Field(default_factory=dict)
+    gate: dict | None = None
+    policy: dict | None = None
+    execution_status: str | None = None
+    coverage: dict | None = None
+    assertion_counts: dict | None = None
+    confirmed_failures: list[str] = Field(default_factory=list)
 
 
 def regression_routes(workspace: Path, queue):
@@ -138,9 +144,12 @@ def regression_routes(workspace: Path, queue):
             event = (PushEvent if event_type == "push" else PullEvent).model_validate_json(bytes(body))
         except ValueError as error:
             raise HTTPException(422, "Invalid GitHub delivery.") from error
-        profile = next((project for project in catalog(workspace)
-                        if project.config.github_repository and
-                        project.config.github_repository.casefold() == event.repository.full_name.casefold()), None)
+        try:
+            profile = next((project for project in catalog(workspace)
+                            if project.config.github_repository and
+                            project.config.github_repository.casefold() == event.repository.full_name.casefold()), None)
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from error
         if profile is None:
             return {"status": "ignored"}
         if isinstance(event, PushEvent):

@@ -12,7 +12,7 @@ from agent_platform.static.diff import MAX_DIFF_BYTES, load_diff
 from agent_platform.static.review import build_scan
 
 
-def unpack_head(repository, head, target):
+def unpack_revision(repository, head, target):
     """Only regular files from the same committed tree as the browser run."""
     target.mkdir()
     size = 0
@@ -53,7 +53,11 @@ def prepare(workspace, repository, task, scratch):
         provided = load_diff(workspace, task.diff_file)[1]
         if provided != reference:
             raise ValueError("提供的 diff 与两个 SHA 的完整差异不一致，请省略 --diff 让 Git 自动生成。")
-    unpack_head(repository, task.head_sha, scratch / "head")
+    unpack_revision(repository, task.base_sha, scratch / "base")
+    unpack_revision(repository, task.head_sha, scratch / "head")
+    names = git(repository, "diff", "--no-ext-diff", "--no-textconv", "--find-renames", "--name-status",
+                "--diff-filter=R", "-z", task.base_sha, task.head_sha, "--").decode("utf-8").split("\0")
+    return {names[i+1]: names[i+2] for i in range(0, len(names) - 1, 3)}
 
 
 async def scan_range(workspace, profile, task):
@@ -61,13 +65,16 @@ async def scan_range(workspace, profile, task):
         scratch = Path(temp).resolve()
         staging = asyncio.create_task(asyncio.to_thread(prepare, workspace, profile.root, task, scratch))
         try:
-            await asyncio.shield(staging)
+            renames = await asyncio.shield(staging)
         except asyncio.CancelledError:
             # The writer thread must release its files before Windows removes the temporary directory.
             await asyncio.gather(staging, return_exceptions=True)
             raise
         scan = await build_scan(scratch, scratch / "head", preview=task.preview, excludes=tuple(task.exclude),
-                                options=replace(task.options(), diff_file="changes.diff"))
+                                options=replace(task.options(), diff_file="changes.diff"),
+                                comparison={"base_root": scratch / "base", "base": task.base_sha,
+                                            "head": task.head_sha, "renames": renames, "repository": profile.root,
+                                            "cache": workspace, "policy": profile.config.impact})
         scan.update(root=profile.config.repository, target=profile.config.repository,
                     base_sha=task.base_sha, head_sha=task.head_sha)
         scan["diff"].update(path="git diff", source="git", supplied=task.diff_file)

@@ -80,10 +80,25 @@ function drawReport(job, report) {
   link(files, '查看 JSON', `${api}/${runId}/report`);
   if (report.markdown) link(files, '下载中文报告', `${api}/${runId}/summary`);
   if (report.markdown) link(files, '历史摘要与附件', '/api/v2/tasks/' + runId + '/view');
+  if (report.gate) {
+    const gate = report.gate;
+    const label = {block:'阻断合并', warn:'警告，允许合并', allow:'允许合并'}[gate.decision];
+    element('h3', '门禁 · ' + label, files);
+    element('p', '执行结果 ' + report.execution_status + ' · GitHub ' + gate.conclusion + ' · 退出码 ' + gate.exit_code, files);
+    for (const reason of gate.reasons) {
+      element('p', [reason.action, states[reason.reason] || reason.reason, reason.case, reason.assertion].filter(Boolean).join(' · '), files);
+    }
+  }
   if (report.incremental) {
     const diff = report.incremental;
     element('p', '推送增量 · 变更 ' + diff.changed_files.length + ' 个文件，引用 ' + diff.referenced_files.length +
       ' 个文件，静态发现 ' + diff.findings + ' 条。静态 ' + report.stages.static + ' · 浏览器 ' + report.stages.dynamic, files);
+    for (const caller of diff.impact?.callers?.slice(0,30) || []) {
+      element('p', [caller.origin, ...caller.chain].join(' → ') + ' · ' + caller.kind + ' · ' + caller.migration, files);
+    }
+    for (const gap of diff.coverage_gaps?.slice(0,10) || []) {
+      element('p', '覆盖缺口 · ' + (gap.path || '') + ' · ' + gap.reason, files);
+    }
     link(files, '增量审查 JSON', '/api/v2/tasks/' + runId + '/reports/static');
   }
   const sides = document.querySelector('#sides');

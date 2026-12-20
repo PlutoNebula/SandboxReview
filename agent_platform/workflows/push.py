@@ -8,7 +8,7 @@ import httpx
 
 from agent_platform.paths import REVIEW_REPORT_DIR
 from agent_platform.projects.config import inside
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 from agent_platform.static.git_range import scan_range
 from agent_platform.workflows.acceptance import acceptance
 from agent_platform.workflows.contracts import OperationResult
@@ -63,4 +63,4 @@ async def check_push(workspace, profile, task, *, run_id, attempt, report_dir, o
                "manifest": folder / "manifest.json"}
     verdict = report["status"]
     print(f"[push] 静态 {report['stages']['static']} · 双版本 {report['stages']['dynamic']} · {verdict}", flush=True)
-    return OperationResult(verdict, reports, data=report, code={"passed": 0, "failed": 1, "inconclusive": 2}[verdict])
+    return OperationResult(verdict, reports, data=report, code=report["gate"]["exit_code"])

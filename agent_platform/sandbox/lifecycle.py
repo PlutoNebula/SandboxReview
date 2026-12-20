@@ -17,7 +17,7 @@ from opensandbox.exceptions import SandboxException
 from opensandbox.sandbox import Sandbox
 
 from agent_platform.paths import DEFAULT_SANDBOX_DIR
-from agent_platform.reports.storage import staged_json
+from agent_platform.reporting.storage import staged_json
 from agent_platform.sandbox.runtimes import RUNTIMES, runtime_for_image
 
 SANDBOX_MEMORY_MIB = 2048

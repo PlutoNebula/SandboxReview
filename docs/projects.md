@@ -1,6 +1,6 @@
 # 项目接入与浏览器验收
 
-[返回 SandboxReview](../README.md)
+[返回 SandboxReview](../README.md) · [合并门禁与影响分析](regression-gate.md)
 
 ## 接入自己的 Web 项目
 

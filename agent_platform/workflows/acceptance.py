@@ -8,10 +8,11 @@ from agent_platform.execution.project_run import run_side
 from agent_platform.persistence.archive import inventory
 from agent_platform.projects.config import Profile, inside
 from agent_platform.projects.source import commit_at
-from agent_platform.reports.comparison import assertion_counts, comparisons, final_status
-from agent_platform.reports.project_markdown import render
-from agent_platform.reports.storage import write_json
-from agent_platform.reports.push import merge_push
+from agent_platform.reporting.comparison import assertion_counts, comparisons, final_status
+from agent_platform.reporting.project_markdown import render
+from agent_platform.reporting.storage import write_json
+from agent_platform.reporting.gate import apply_gate
+from agent_platform.reporting.push import merge_push
 
 
 def side_brief(result, label):
@@ -42,6 +43,8 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
     report = {"schema": "project-acceptance/v1", "project": profile.config.id, "name": profile.config.name,
               "run_id": run_id, "attempt": attempt, "status": "running", "requested": identifiers,
               "started_at": datetime.now(timezone.utc).isoformat(), "sides": {}}
+    if base:
+        report["policy"] = {"gate": profile.config.gate.model_dump(), "impact": profile.config.impact.model_dump()}
     write_json(path, report)
     sides = {}
     shared_plan = None
@@ -92,8 +95,15 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
     if push_scan is not None:
         scan = await push_scan
         write_json(directory / "static.json", scan)
-        merge_push(report, scan)
-        status = report["status"]
+        merge_push(report, scan, profile.config.gate)
+    elif "single" not in sides:
+        apply_gate(report, profile.config.gate)
+    if "single" not in sides:
+        decision = report["gate"]
+        status = report["status"] = decision["verdict"]
+        print(f"[gate] {decision['decision']} · {decision['conclusion']} · exit={decision['exit_code']}")
+        for item in decision["reasons"]:
+            print("[gate]", *[item[k] for k in ("action", "reason", "case", "assertion") if item[k]])
     if "single" in sides:
         result = sides["single"]
         report.update({key: result[key] for key in ("commit", "sandbox_id", "sandbox_destroyed", "browser_model") if key in result})

@@ -145,10 +145,18 @@ class GitHub:
             details["details_url"] = f"{public}/regressions/{job['id']}"
         if status == "completed":
             conclusion = {"passed": "success", "failed": "failure"}.get(job["verdict"], "neutral")
+            summary = f"{job['verdict'] or job['state']} · {job['id']}"
+            if gate := job.get("gate"):
+                conclusion = gate["conclusion"]
+                reasons = [" · ".join(str(r[k]) for k in ("action", "reason", "case", "assertion") if r.get(k))
+                           for r in gate["reasons"]]
+                summary = "\n".join([f"{gate['decision']} · {summary}", *reasons])[:60000]
+            elif job["verdict"] == "inconclusive":
+                conclusion = "failure"
             if job["state"] in {"cancelled", "failed"}:
                 conclusion = {"cancelled": "cancelled", "failed": "failure"}[job["state"]]
             details.update(conclusion=conclusion, output={"title": "OpenSandbox regression result",
-                                                          "summary": f"{job['verdict'] or job['state']} · {job['id']}"})
+                                                          "summary": summary})
         return status, details
 
     async def ensure_commit(self, root, metadata, label, sha):

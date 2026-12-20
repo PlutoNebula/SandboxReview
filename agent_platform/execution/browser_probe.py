@@ -1,5 +1,6 @@
 """Playwright entry point copied by the controller into each application sandbox."""
 
+import hashlib
 import json
 import sys
 from importlib.metadata import version
@@ -11,6 +12,13 @@ from playwright.sync_api import Error, expect, sync_playwright
 STEP_TIMEOUT = 4000
 MAX_EVENTS = 60
 MAX_BODY = 64 * 1024
+
+
+def capture_value(record, value):
+    raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    record["actual_identity"] = {"type": type(value).__name__, "sha256": hashlib.sha256(raw.encode()).hexdigest()}
+    record["actual"] = clip(value)
+    record["actual_truncated"] = type(value) in (list, dict) or isinstance(value, str) and len(value) > 1000
 
 
 def clip(value):
@@ -69,7 +77,7 @@ def execute(page, step, base, responses, record):
                     assertion.to_have_text(expected, timeout=STEP_TIMEOUT)
             finally:
                 try:
-                    record["actual"] = locator.inner_text(timeout=500)
+                    capture_value(record, locator.inner_text(timeout=500))
                 except Error:
                     pass
         case "response":
@@ -80,7 +88,8 @@ def execute(page, step, base, responses, record):
                     event.request.method, urlsplit(event.url).path) == key)
             response = responses[key]
             value = response_field(response, step["field"])
-            record.update(actual=clip(value), response={"method": key[0], "path": target,
+            capture_value(record, value)
+            record.update(response={"method": key[0], "path": target,
                                                        "status": response.status, "field": step["field"]})
             if type(value) is not type(expected) or value != expected:
                 raise AssertionError("The response field differs from the expected value.")

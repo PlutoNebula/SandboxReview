@@ -13,7 +13,7 @@ SOURCE_SUFFIXES = frozenset("""
 """.split())
 SOURCE_NAMES = {"dockerfile", "makefile", "gemfile", "rakefile"}
 SKIP_DIRS = {
-    ".git", ".venv", "node_modules", "vendor", "__pycache__", "build", "dist",
+    ".git", ".sandboxreview", ".venv", "node_modules", "vendor", "__pycache__", "build", "dist",
     "reports", "review_reports", "browser_reports", "full_reports", "regression_reports", "sandbox_sessions",
 }
 SKIP_NAMES = {
@@ -67,7 +67,7 @@ def ignore_rules(parent: Path, rules: tuple[tuple[Path, GitIgnoreSpec], ...]) ->
     return rules
 
 
-def walk_files(root: Path, target: Path) -> list[Path]:
+def walk_files(root: Path, target: Path, skipped=None) -> list[Path]:
     initial = ()
     for parent in reversed(target.parents):
         if parent.is_relative_to(root):
@@ -77,25 +77,40 @@ def walk_files(root: Path, target: Path) -> list[Path]:
     for directory, dirs, names in os.walk(target):
         parent = Path(directory)
         rules = ignore_rules(parent, inherited.pop(parent))
+        original = set(dirs)
         dirs[:] = [name for name in dirs
                    if name.lower() not in SKIP_DIRS and (child := parent / name).resolve() == child
                    and not ignored(child, rules, directory=True)]
+        if skipped is not None:
+            for name in sorted(original - set(dirs)):
+                skipped.append({"path": (parent / name).relative_to(root).as_posix(), "reason": "excluded_directory"})
+            for name in sorted(names):
+                if ignored(parent / name, rules):
+                    skipped.append({"path": (parent / name).relative_to(root).as_posix(), "reason": "ignored"})
         for name in dirs:
             inherited[parent / name] = rules
         files.extend(parent / name for name in names if not ignored(parent / name, rules))
     return files
 
 
-def read_source(path: Path, relative: Path, exclude: GitIgnoreSpec) -> tuple[Source | None, str | None]:
-    name = path.name.lower()
+def exclusion(relative: Path, exclude: GitIgnoreSpec):
+    name = relative.name.lower()
     if exclude.match_file(relative.as_posix()):
-        return None, "user_exclude"
+        return "user_exclude"
     if (any(part.lower() in SKIP_DIRS for part in relative.parts[:-1])
             or name in SKIP_NAMES or name == ".env" or name.startswith(".env.")
             or name.endswith(".min.js") or name.endswith(".min.css")):
-        return None, "generated_or_config"
-    if path.suffix.lower() not in SOURCE_SUFFIXES and name not in SOURCE_NAMES:
-        return None, "unsupported_extension"
+        return "generated_or_config"
+    if name in {"credentials.json", "secrets.json", "secrets.yaml", "secrets.yml", "sandbox.toml"} or name.startswith(("secrets.", "credentials.", ".env.")):
+        return "sensitive"
+    if relative.suffix.lower() not in SOURCE_SUFFIXES and name not in SOURCE_NAMES:
+        return "unsupported_extension"
+    return None
+
+
+def read_source(path: Path, relative: Path, exclude: GitIgnoreSpec) -> tuple[Source | None, str | None]:
+    if reason := exclusion(relative, exclude):
+        return None, reason
     try:
         if path.resolve() != path or not path.is_file():
             return None, "not_regular_file"
@@ -119,7 +134,7 @@ def read_source(path: Path, relative: Path, exclude: GitIgnoreSpec) -> tuple[Sou
     return Source(relative.as_posix(), lines), None
 
 
-def discover_candidates(workspace: Path, target: Path) -> tuple[Path, list[Path]]:
+def discover_candidates(workspace: Path, target: Path, skipped=None) -> tuple[Path, list[Path]]:
     workspace = workspace.resolve()
     target = target.resolve()
     if not target.is_relative_to(workspace):
@@ -128,7 +143,7 @@ def discover_candidates(workspace: Path, target: Path) -> tuple[Path, list[Path]
         return source_root(workspace, target.parent), [target]
     if target.is_dir():
         root = source_root(workspace, target)
-        return root, walk_files(root, target)
+        return root, walk_files(root, target, skipped)
     raise FileNotFoundError(target)
 
 

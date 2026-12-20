@@ -7,7 +7,8 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
-from agent_platform.reports.storage import write_json
+from agent_platform.paths import REPORTS_DIR
+from agent_platform.reporting.storage import write_json
 
 
 def _atomic(path, content):
@@ -25,9 +26,21 @@ def history(latest: Path):
     return json.loads(index.read_bytes()) if index.is_file() else []
 
 
+def _publish_lock(directory: Path) -> Path:
+    """Keep the per-directory publishing lock outside archived reports."""
+    directory = directory.resolve()
+    for root in (*reversed(directory.parents), directory):
+        if root.name.casefold() == REPORTS_DIR.name:
+            state = root.parent / ".sandboxreview" / "publish" / directory.relative_to(root)
+            state.mkdir(parents=True, exist_ok=True)
+            return state / ".publish.sqlite3"
+    # A standalone Markdown file can also be published outside the archive.
+    return directory / ".publish.sqlite3"
+
+
 def publish(latest: Path, text: str, mode: str, *, protect_latest=False):
     """Serialize short file commits only. No locks are held during model calls."""
-    db = latest.parent / ".publish.sqlite3"
+    db = _publish_lock(latest.parent)
     with closing(sqlite3.connect(db, timeout=15)) as lock, lock:
         lock.execute("BEGIN IMMEDIATE")
         entries = history(latest)

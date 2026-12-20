@@ -22,7 +22,7 @@ OPERATIONS = {
                    ("project", "base_sha", "head_sha"), ()),
     "compare_project": ("在两个沙箱中按用户明确提供的 Base 和 Head 提交 SHA 对比同一项目，保存证据和中文报告。", ("project", "base_sha", "head_sha"), ()),
     "report_text": ("把已存在的本地 JSON 报告转为中文自然语言，单独保存 Markdown。", ("path",), ()),
-    "scan": ("对指定目录或文件做静态审查。给定 diff 时只审查改动文件与改动直接引用的本地文件。", ("path",), ("diff_file",)),
+    "scan": ("对指定目录或文件做静态审查。给定 diff 时审查改动文件、变更直接引用的本地依赖和能定位的受影响调用方。", ("path",), ("diff_file",)),
     "full_check": ("根据指定项目的静态代码审查规划逐帧沙箱验收，用 DeepSeek 汇总并保存报告。", ("path",), ("diff_file", "required_goals")),
 }
 

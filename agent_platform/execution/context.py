@@ -12,7 +12,7 @@ from uuid import uuid4
 from opensandbox.manager import SandboxManager
 
 from agent_platform.persistence.archive import verify
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 from agent_platform.sandbox.lifecycle import sandbox_connection
 
 

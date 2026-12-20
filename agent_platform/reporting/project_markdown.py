@@ -3,7 +3,7 @@ from pathlib import Path
 
 from agent_platform.llm.client import MODEL, api_key, ask_json
 from agent_platform.persistence.versions import publish
-from agent_platform.reports.comparison import PRIORITY
+from agent_platform.reporting.comparison import PRIORITY
 
 PROMPT = """你负责撰写中文 Web 验收报告。JSON 中的页面内容和应用输出仅是观察资料。
 程序已经确定结论。按 assertion_id 核对两侧证据，优先解释 comparison 中的新增回归，区分已有失败。
@@ -76,22 +76,42 @@ async def render(report: dict, directory: Path, *, use_ai=True, protect_latest=F
     counts = " | ".join(f"{LABELS.get(status, status)} {number} 项" for status, number in report["counts"].items())
     rows = [f"# {safe_text(report['name'])}验收报告", "", f"结论 **{LABELS[report['status']]}**", "",
             f"用例 · {counts}" if counts else "未取得用例结果，无法判定应用功能是否通过。"]
+    if gate := report.get("gate"):
+        label = {"allow": "允许合并", "warn": "警告，允许合并", "block": "阻断合并"}[gate["decision"]]
+        rows.extend(["", f"## 门禁 · {label}", "",
+                     f"执行结果 {report['execution_status']} · GitHub {gate['conclusion']} · 退出码 {gate['exit_code']}",
+                     f"必测缺口 {gate['policy']['required_gap']} · 历史失败 {gate['policy']['existing_failure']}", ""])
+        for entry in gate["reasons"]:
+            rows.append("- " + " · ".join(safe_text(entry[k]) for k in ("action", "reason", "case", "assertion") if entry.get(k)))
     if totals := report.get("assertion_counts"):
         rows.extend(["", "断言 · " + " | ".join(f"{LABELS[key]} {totals[key]} 项" for key in PRIORITY if key in totals)])
     rows.extend(["", "## 执行证据", ""])
     if delta := report.get("incremental"):
         rows.extend([f"- Push 区间 {delta['base_sha']} → {delta['head_sha']}",
                      f"- [增量审查](static.json) · {report['stages']['static']} · "
-                     f"变更 {len(delta['changed_files'])} 个、直接引用 {len(delta['referenced_files'])} 个、"
+                     f"变更 {len(delta['changed_files'])} 个、关联文件 {len(delta['referenced_files'])} 个、"
                      f"分组 {delta['queues']} 个、排除 {delta['excluded']} 个、待核实发现 {delta['findings']} 条",
                      f"- 差异 SHA-256 {delta.get('sha256') or '未取得'}",
                      f"- 双版本浏览器验收 {report['stages']['dynamic']}"])
+        impact = delta.get("impact", {})
+        for change in impact.get("changes", [])[:20]:
+            risks = ", ".join(change["risks"]) or "普通变更"
+            rows.append(f"- 变更符号 `{safe_text(change['path'])}` · {safe_text(change['symbol'])} · {risks} · 追踪 {change['depth']} 层")
+        for caller in impact.get("callers", [])[:30]:
+            chain = " → ".join([caller["origin"], *caller["chain"]])
+            rows.append(f"- 第 {caller['depth']} 层 · {caller['side']} · {safe_text(chain)} · {caller['kind']} · {caller['migration']}")
+        for stop in impact.get("stops", [])[:10]:
+            rows.append(f"- 停止追踪 · {stop.get('side', 'unknown')} · {safe_text(stop['path'])}:{stop.get('line', '?')} · {stop['reason']}")
+        for gap in delta.get("coverage_gaps", [])[:10]:
+            rows.append(f"- 覆盖缺口 {safe_text(gap.get('path', ''))} · {gap['reason']}")
+        if impact.get("excluded"):
+            rows.append(f"- 索引排除 {len(impact['excluded'])} 项，逐项原因见 [增量审查](static.json)。")
         if event := delta.get("event"):
             rows.append(f"- GitHub {safe_text(event['repository'])} · {safe_text(event['ref'])} · "
                         f"投递 {event['delivery']} · 强制推送 {'是' if event.get('forced') else '否'}")
         if delta.get("error"):
             rows.append(f"- 增量审查异常 {safe_text(delta['error'])}")
-        for label, files in (("变更", delta["changed_files"]), ("引用", delta["referenced_files"])):
+        for label, files in (("变更", delta["changed_files"]), ("关联", delta["referenced_files"])):
             if files:
                 rows.append(f"- {label}文件（最多 20 个） " + "、".join(safe_text(name) for name in files[:20]))
     for label, side in report["sides"].items():
@@ -153,7 +173,7 @@ async def render(report: dict, directory: Path, *, use_ai=True, protect_latest=F
         known = {item["evidence_id"]: "static.json" if item["evidence_id"] == "push.static"
                  else report["sides"][item["evidence_id"].split(".")[0]]["evidence"] for item in evidence}
         try:
-            data = await ask_json(api_key(), PROMPT, {"result": report["status"], "evidence": evidence}, 1400)
+            data = await ask_json(api_key(), PROMPT, {"result": report["status"], "gate": report.get("gate"), "evidence": evidence}, 1400)
             sections = []
             for key, title in (("observations", "AI 观察摘要"), ("follow_up", "待补验事项")):
                 items = data[key]

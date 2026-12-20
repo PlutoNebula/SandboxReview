@@ -9,10 +9,10 @@ def deduplicate(comments: list[dict]) -> list[dict]:
                                                   item["end_line"] - item["start_line"], item["path"],
                                                   item["start_line"]))
     accepted = []
-    by_issue: dict[tuple[str, str, str], list[dict]] = {}
+    by_issue: dict[tuple[str, str, str, str], list[dict]] = {}
     for item in ordered:
         title = re.sub(r"[\W_]+", "", item["title"].casefold())
-        key = (item["path"], item["category"], title)
+        key = (item.get("side", "head"), item["path"], item["category"], title)
         group = by_issue.setdefault(key, [])
         if any(saved["start_line"] <= item["end_line"] and item["start_line"] <= saved["end_line"] for saved in group):
             continue
@@ -38,7 +38,7 @@ def apply_dedup_groups(comments: list[dict], groups: object) -> list[dict]:
             records.append(indexed[member])
             picked.add(member)
         first, *others = records
-        if others and all((item["severity"], item["category"]) == (first["severity"], first["category"])
+        if others and all(item.get("side") == first.get("side") and (item["severity"], item["category"]) == (first["severity"], first["category"])
                           for item in others):
             merged.append({**first, "related_findings": others})
         else:

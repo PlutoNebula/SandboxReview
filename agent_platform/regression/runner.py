@@ -10,7 +10,7 @@ from opensandbox.exceptions import SandboxException
 from opensandbox.sandbox import Sandbox
 
 from agent_platform.regression.comparison import decision, outcome, parse_artifacts
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 from agent_platform.sandbox.execution import capture_command, sandbox_error
 from agent_platform.sandbox.lifecycle import start_sandbox
 from agent_platform.sandbox.runtimes import RUNTIMES

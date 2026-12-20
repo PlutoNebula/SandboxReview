@@ -98,7 +98,19 @@ class Suite(StrictModel):
         return value
 
 
+class GatePolicy(StrictModel):
+    required_gap: Literal["block", "warn"] = "block"
+    existing_failure: Literal["block", "warn"] = "warn"
+
+
+class ImpactPolicy(StrictModel):
+    max_depth: int = Field(default=2, ge=1, le=8, strict=True)
+    max_callers: int = Field(default=80, ge=1, le=500, strict=True)
+
+
 class Project(StrictModel):
+    gate: GatePolicy = Field(default_factory=GatePolicy)
+    impact: ImpactPolicy = Field(default_factory=ImpactPolicy)
     id: Identifier
     name: str
     repository: str

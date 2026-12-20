@@ -118,6 +118,8 @@ def task_routes(workspace: Path, queue):
                 'h2{border-top:1px solid #cdd;padding-top:1rem}</style>',
                 f'<h1>{escape(item["mode"])} · {escape(item["state"])}</h1>',
                 f'<p>{uid} · 第 {item["attempt"]} 次 · {escape(item["verdict"] or "尚无结论")}</p>']
+        if gate := item.get("gate"):
+            rows.append(f'<p>门禁 {escape(gate["decision"])} · GitHub {escape(gate["conclusion"])} · 执行结果 {escape(item["execution_status"])}</p>')
         if item.get("error"):
             rows.append(f'<p>{escape(item["error"])}</p>')
         for role, href in item["artifacts"].items():

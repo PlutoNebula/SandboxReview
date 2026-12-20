@@ -3,7 +3,7 @@ import json
 from hashlib import sha256
 from pathlib import Path
 
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 
 
 def fingerprint(path):

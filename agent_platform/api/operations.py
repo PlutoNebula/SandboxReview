@@ -8,7 +8,7 @@ from pydantic import TypeAdapter
 
 from agent_platform.api.schemas import JobRequest, RenderReport, RunFile
 from agent_platform.memory import Memory
-from agent_platform.reports.markdown import render_report
+from agent_platform.reporting.markdown import render_report
 from agent_platform.workflows.contracts import OperationResult, Task
 from agent_platform.workflows.dispatch import dispatch
 from agent_platform.paths import resolve_workspace_path

@@ -27,7 +27,7 @@ from agent_platform.projects.source import (
     source_archive,
     tree_archive,
 )
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 from agent_platform.sandbox.execution import sandbox_error
 from agent_platform.sandbox.lifecycle import start_sandbox
 
@@ -102,6 +102,9 @@ def assemble_cases(evidence, directory, suite):
         case["input_sha256"] = digest(canonical({"case": specification, "seed": evidence["seed"],
                                                  "fixtures": evidence["fixtures_sha256"],
                                                  "probe": evidence["probe_sha256"], "inputs": evidence["inputs_sha256"]}))
+        if evidence.get("mode") == "scripted":
+            case["planned_assertions"] = [s["id"] for s in specification["steps"]
+                                          if s["action"] in {"text", "response"}]
         if evidence.get("mode") == "visual" and evidence["side"] in {"base", "head"}:
             # Compare only the decisive assertion, not rejected or superseded verification attempts.
             assertion = next((step for step in reversed(case["steps"]) if step.get("action") == "verify"

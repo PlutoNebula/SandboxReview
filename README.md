@@ -1,10 +1,18 @@
 # SandboxReview
 
-**把一次 Git 变更放进两个独立的 OpenSandbox，用浏览器验证用户能看到什么变化。**
+**从 Git Diff 找出受影响的调用方，再用两个独立的 OpenSandbox 验证用户能看到的变化。**
 
-SandboxReview 是一个在本机运行的代码审查与 Web 回归测试工具。它从 Git Diff 找到改动和直接依赖，用 Playwright 运行固定用例或让 AI 逐帧操作浏览器。报告把断言、截图和请求记录放在一起，方便复核失败原因。
+SandboxReview 是一个在本机运行的代码审查与 Web 回归测试工具。它按调用关系组织增量审查，用 Playwright 在 Base 和 Head 上执行固定用例或 AI 规划的场景，按断言比较结果。CLI、FastAPI、报告和 GitHub Check 共用同一份合并判定。
 
-[快速开始](#快速开始) · [接入自己的项目](docs/projects.md) · [双版本验收](#双版本验收) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
+[快速开始](#快速开始) · [双版本验收](#双版本验收) · [合并门禁](#合并门禁) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
+
+## 一行删除会影响哪些页面
+
+假设定价函数删掉了 `discount` 字段。结算服务和订单页面没有改动，但结算服务会把缺失的优惠当作零元。
+
+1. **核对两个版本。** 从 Base 找回被删除的字段，记录两侧文件、行号、原文和所属函数。增量审查会校验 AI 引用的版本和代码位置。
+2. **反查调用方。** 返回结构发生变化，索引从定价函数追到结算服务，再追到订单页面。普通修改默认追一层，高风险修改可追到第二层，受项目上限约束。
+3. **用浏览器验证。** 同一条金额断言在 Base 显示 ¥90，在 Head 显示 ¥100。即使静态审查部分超时，门禁仍会阻断这条回归，并单独列出未完成的检查。
 
 ## 快速开始
 
@@ -18,6 +26,14 @@ uv run --locked file_agent.py check agent_platform/static --mode static --previe
 ~~~
 
 这条命令预览 SandboxReview 自身的静态审查模块，只读取本地文件，无需 Docker、OpenSandbox 或模型密钥。终端会显示分组和 JSON 路径。打开 `reports/static/` 下的预览文件，可查看哪些文件会被审查、哪些被排除。
+
+增量索引使用 Python AST 和 Tree-sitter 分析 Python、JavaScript、TypeScript、JSX 和 TSX。要同时分析 **Vue 和 Svelte 的脚本与模板**，请在运行 CLI 或 API 的主机上安装 Node.js，并在仓库根目录安装锁定的编译器依赖。
+
+~~~powershell
+npm ci --prefix agent_platform/static/impact/components --ignore-scripts --no-audit --no-fund
+~~~
+
+缺少组件解析器或遇到不支持的语法时，报告会列出覆盖缺口。无法确定目标的动态调用只作为线索保留。
 
 | 想做什么 | 需要 OpenSandbox | 需要模型 |
 | --- | :---: | :---: |
@@ -38,17 +54,41 @@ $after = git -C projects/portal/repository rev-parse HEAD
 uv run --locked compare_projects.py push-check portal $before $after --preview
 ~~~
 
-已配置固定用例时，运行以下命令即可对照两个版本。两侧使用相同的用例，在独立环境中依次执行。
+预览 JSON 中的 `files[].hunks` 保存增删原文，`diff.impact.callers` 给出调用路径，`diff.impact.stops` 解释追踪在哪里停止。只提供本地补丁时，旧版内容会标为未独立核验。
+
+已配置固定用例时，可跳过模型，直接在独立沙箱中依次执行同一套用例。
 
 ~~~powershell
 uv run --locked compare_projects.py compare portal $before $after --no-ai
 ~~~
 
-| 观察结果 | 如何解读 | 退出码 |
-| --- | --- | --- |
-| 两侧所有断言都通过 | 在已覆盖的场景中未检出回归 | `0` |
-| Base 通过，Head 的同一断言失败 | 回归候选，可在报告中核对实际值与失败步骤 | `1` |
-| Head 启动失败 | 对比未完成，仍可查看 Base 的执行证据 | `2` |
+配置好[模型与沙箱](docs/operations.md)后，去掉 `--preview` 即可执行完整的增量审查与双版本验收。
+
+~~~powershell
+uv run --locked compare_projects.py push-check portal $before $after
+~~~
+
+## 合并门禁
+
+程序按用例 ID 和断言 ID 对齐输入、预期与实际值。一个用例同时出现历史错误和新增回归时，两条结果都会保留。以下为默认策略。
+
+| 观察结果 | 合并判定 | CLI 退出码 | GitHub Check |
+| --- | --- | --- | --- |
+| 全部通过或原有失败已恢复 | 允许 | `0` | `success` |
+| 仅有未恶化的历史错误、选测缺口或待核实的 AI 意见 | 警告 | `0` | `neutral` |
+| 同一断言从通过变为失败，或两侧均失败但业务实值变化 | 阻断 | `1` | `failure` |
+| 仅因必测项未完成、输入不可比或必要证据不足而阻断 | 阻断 | `2` | `failure` |
+
+新增回归始终优先阻断。可在 `projects/<项目ID>/project.json` 中分别调整必测缺口、历史失败和追踪上限。以下字段可合并到现有配置。
+
+~~~json
+{
+  "gate": { "required_gap": "block", "existing_failure": "warn" },
+  "impact": { "max_depth": 2, "max_callers": 80 }
+}
+~~~
+
+`report.json` 中的 `execution_status` 记录执行是否完整，`gate` 保存判定、原因和生效策略。要让 GitHub 强制执行门禁，请将 `OpenSandbox Web Regression` 配置为目标分支的必需检查。详见[门禁规则和证据字段](docs/regression-gate.md)。
 
 终端会打印 `report.json` 路径。同目录下的 `summary.md` 给出逐项比较，`base/artifacts/` 和 `head/artifacts/` 保存两侧的截图和已采集的 Playwright Trace。
 
@@ -71,16 +111,17 @@ uv run --locked file_agent.py check portal --mode combined --headless --goal "ho
 ~~~mermaid
 flowchart LR
     A["CLI / FastAPI / GitHub"] --> B["推送前后两个 SHA"]
-    B --> C["Head 增量审查"]
-    C --> D["改动文件与直接引用"]
+    B --> C["增量审查"]
+    C --> D["双版本证据与受影响的调用方"]
     B --> E["Base 与 Head 独立沙箱"]
     D -.->|无固定用例时辅助规划| E
-    D --> F["汇总报告"]
+    D --> F["统一门禁判定"]
     E --> G["按用例、输入和断言对照"]
     G --> F
+    F --> H["CLI / API / 报告 / GitHub Check"]
 ~~~
 
-- **静态范围**按修改行的引用关系分组。共享依赖的文件进入同一队列，独立队列可并发执行。
+- **静态范围**按修改行、依赖和反向调用关系分组。共享依赖的文件进入同一队列，独立队列可并发执行。
 - **动态验收**在两个独立环境中依次运行。已有固定用例时，静态审查和浏览器任务可以并发启动。没有固定用例时，两侧共用一份 AI 计划，分别根据实时页面操作。
 - **结果判定**由程序完成。输入或预期变化会单列，启动失败、超时或必测证据缺失会标为无法判定。静态意见由开发者复核。
 
@@ -92,10 +133,22 @@ uv run --locked api_server.py
 
 打开 [双版本对照页](http://127.0.0.1:8000/regressions) 或 [API 文档](http://127.0.0.1:8000/docs)。任务由单进程消费，状态存入本地 SQLite。
 
+## 源码与本地结果
+
+| 位置 | 内容 |
+| --- | --- |
+| [`agent_platform/static/impact/`](agent_platform/static/impact/) | 多语言解析、符号索引、调用图与增量追踪 |
+| [`agent_platform/reporting/`](agent_platform/reporting/) | 断言比较、门禁、Markdown 和 HTML 回放模板。原 Python 包 `agent_platform.reports` 已迁到这里 |
+| `reports/<项目ID>/<运行ID>/<尝试编号>/` | 本地报告与证据。可从 `summary.md` 查看对照结果，从 `static.json` 复核增量审查 |
+| `.sandboxreview/` | SQLite 符号缓存和摘要发布锁 |
+
+报告的读取路径和 API 地址保持不变。测试文件、被测项目、运行结果和本地缓存均不随仓库发布。
+
 ## 使用指南
 
 | 指南 | 主要内容 |
 | --- | --- |
 | [项目接入](docs/projects.md) | Python / Node.js 项目配置、固定用例、模型设置、浏览器核验 |
 | [Git 与 GitHub](docs/git.md) | Diff 分组、双提交审查、分支过滤、Webhook 和 Checks |
+| [合并门禁与调用链](docs/regression-gate.md) | 逐断言判定、追踪深度、组件解析器、索引缓存和覆盖缺口 |
 | [运行与维护](docs/operations.md) | 服务连接、端口、任务 API、证据归档、摘要版本和代码目录 |

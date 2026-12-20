@@ -12,7 +12,7 @@ from opensandbox.models.execd import RunCommandOpts
 from agent_platform.execution.artifacts import canonical, digest
 from agent_platform.execution.services import StageError
 from agent_platform.llm.vision import clean, sanitize
-from agent_platform.reports.storage import write_json
+from agent_platform.reporting.storage import write_json
 
 ROOT = "/tmp/acceptance"
 DRIVER = Path(__file__).with_name("driver.py")

@@ -35,7 +35,8 @@ async def dispatch(workspace: Path, task: Task, *, run_id=None, attempt=1, repor
                                 on_side=on_side, git_provider=git_provider, event=push_event)
     if task.mode == "static":
         path, ok = await run_scan(workspace, target, report_dir or workspace / REVIEW_REPORT_DIR,
-                                  preview=task.preview, excludes=tuple(task.exclude), options=task.options())
+                                  preview=task.preview, excludes=tuple(task.exclude), options=task.options(),
+                                  comparison={"policy": profile.config.impact} if profile else None)
         data = json.loads(path.read_bytes())
         return OperationResult(data.get("status", "preview"), {"json": path}, data=data, code=int(not ok))
 
@@ -69,4 +70,4 @@ async def dispatch(workspace: Path, task: Task, *, run_id=None, attempt=1, repor
     status = data["status"]
     return OperationResult(status, {"json": path, "markdown": path.with_name("summary.md"),
                                     "manifest": path.with_name("manifest.json")},
-                           data=data, code={"passed": 0, "failed": 1, "inconclusive": 2}[status])
+                           data=data, code=data["gate"]["exit_code"] if "gate" in data else {"passed": 0, "failed": 1, "inconclusive": 2}[status])

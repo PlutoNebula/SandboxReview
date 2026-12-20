@@ -18,6 +18,6 @@ def resolve_workspace_path(workspace: Path, value: str) -> Path:
     path = (workspace / value).resolve()
     if not path.is_relative_to(workspace):
         raise ValueError("The path is outside the selected workspace.")
-    if path in {workspace / STATE_FILE, workspace / API_JOB_DB}:
+    if path in {workspace / STATE_FILE, workspace / API_JOB_DB} or path.is_relative_to(workspace / ".sandboxreview"):
         raise ValueError("Internal databases cannot be used as input files.")
     return path

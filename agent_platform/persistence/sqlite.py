@@ -119,6 +119,9 @@ class JobStore:
             return None
         data = {k: row[k] for k in ("id", "attempt", "created_at", "error", "check_id", "notify_error", "github")}
         data.update({k: row["request"][k] for k in ("project", "base_sha", "head_sha")})
+        data.update({key: row["details"][key] for key in (
+            "gate", "policy", "execution_status", "coverage", "assertion_counts", "confirmed_failures"
+        ) if key in row["details"]})
         return dict(data, state={"error": "failed", "interrupted": "failed"}.get(row["status"], row["status"]),
                     verdict=row["outcome"], cancel_requested=row["status"] == "cancelled",
                     updated_at=row["finished_at"] or row["started_at"] or row["created_at"],

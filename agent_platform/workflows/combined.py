@@ -14,10 +14,10 @@ from agent_platform.dynamic.service import check_app
 from agent_platform.llm.client import MODEL, api_key, ask_json
 from agent_platform.paths import BROWSER_REPORT_DIR, REVIEW_REPORT_DIR
 from agent_platform.persistence.archive import inventory
-from agent_platform.reports.joint import publish_summary
-from agent_platform.reports.replay import write_replay
-from agent_platform.reports.storage import write_json
-from agent_platform.reports.verdict import assess
+from agent_platform.reporting.joint import publish_summary
+from agent_platform.reporting.replay import write_replay
+from agent_platform.reporting.storage import write_json
+from agent_platform.reporting.verdict import assess
 from agent_platform.static.grouping import ScanOptions
 from agent_platform.static.review import run_scan
 
@@ -109,8 +109,12 @@ async def run_full_check(
     workspace: Path, source: Path, scan_target: Path, report_dir: Path, sandbox_dir: Path,
     *, excludes: tuple[str, ...] = (), scan_options: ScanOptions | None = None, interactive=False, summary_ai=True, **options,
 ) -> tuple[Path, dict]:
+    from agent_platform.projects.config import find_project
+
+    profile = find_project(workspace, source) if scan_options and scan_options.diff_file else None
     scan = await collect(
-        run_scan(workspace, scan_target, workspace / REVIEW_REPORT_DIR, excludes=excludes, options=scan_options or ScanOptions())
+        run_scan(workspace, scan_target, workspace / REVIEW_REPORT_DIR, excludes=excludes,
+                 options=scan_options or ScanOptions(), comparison={"policy": profile.config.impact} if profile else None)
     )
     return await complete_review(workspace, source, scan_target, report_dir, sandbox_dir, scan, interactive=interactive, summary_ai=summary_ai, **options)
 

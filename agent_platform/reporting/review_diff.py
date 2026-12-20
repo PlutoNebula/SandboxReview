@@ -5,7 +5,7 @@ from collections import Counter
 from html import escape
 from pathlib import Path
 
-from agent_platform.reports.replay import TEMPLATE, replay_payload, render_replay
+from agent_platform.reporting.replay import TEMPLATE, replay_payload, render_replay
 
 
 def _stats(data):

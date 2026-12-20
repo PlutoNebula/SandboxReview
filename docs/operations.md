@@ -1,6 +1,6 @@
 # 本地服务、队列与报告
 
-[返回 SandboxReview](../README.md)
+[返回 SandboxReview](../README.md) · [合并门禁与影响分析](regression-gate.md)
 
 ## 连接 OpenSandbox
 
@@ -102,7 +102,8 @@ Invoke-RestMethod "$server/api/v1/jobs/$($job.id)"
 | `agent_platform/execution/visual/` | 视觉用例规划、逐帧决策、用户确认和沙箱内 Playwright 驱动 |
 | `agent_platform/static/` | 源码筛选、共享分组策略和静态审查 |
 | `agent_platform/regression/` | 单文件回归执行、独立 pytest 探针和结果比较 |
-| `agent_platform/reports/` | JSON 原子写入、报告识别与 Markdown 生成 |
+| `agent_platform/reporting/` | 报告识别、JSON 原子写入、断言比较、门禁判定、Markdown 生成与 HTML 回放模板 |
+| `reports/` | 仅保存报告、摘要版本和运行证据。摘要发布锁存放在工作区的 `.sandboxreview/publish/` 中 |
 | `agent_platform/llm/` | 静态审查、视觉模型客户端和自然语言工具路由 |
 | `agent_platform/workflows/` | 单版本验收、双 SHA 比较、请求分派、联合审查、本地单进程任务队列 |
 | `agent_platform/persistence/`、`integrations/` | SQLite 任务存储、归档校验、摘要版本和 GitHub App |

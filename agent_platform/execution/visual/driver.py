@@ -1,6 +1,7 @@
 """Standalone Playwright driver copied to the sandbox, without model access."""
 
 import base64
+import hashlib
 import json
 import re
 import sys
@@ -90,7 +91,7 @@ OBSERVE = r"""() => {
   return {targets, state:{controls, texts:Array.from(texts), title:document.title.slice(0,120),
     language:document.documentElement.lang, theme:document.documentElement.dataset.theme,
     viewport:{width:innerWidth,height:innerHeight},hiddenControls,regions:[...regions.values()].slice(0,24),
-    text:lines.join('\n').slice(0,3500),scrollY:Math.round(scrollY)}};
+    page_incomplete:lines.length>=320,text:lines.join('\n'),scrollY:Math.round(scrollY)}};
 }"""
 
 
@@ -256,6 +257,8 @@ class Browser:
         self.targets.clear()
         tree = page.evaluate_handle(OBSERVE)
         state = tree.get_property("state").json_value()
+        state["page_sha256"] = hashlib.sha256(state["text"].encode()).hexdigest()
+        state["text"] = state["text"][:3500]
         handles = tree.get_property("targets")
         self.targets = {int(k) + 1: v.as_element() for k, v in handles.get_properties().items() if k.isdecimal()}
         handles.dispose()

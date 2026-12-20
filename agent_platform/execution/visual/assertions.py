@@ -124,9 +124,12 @@ def evaluate(goal, state, requests):
     observed = {(item["method"], item["path"]): item["status"] for item in requests}
     responses = [{**check, "status": observed.get((check["method"], check["path"]))} for check in goal["responses"]]
     passed = not missing and responses == goal["responses"]
+    actual = {"missing": missing, "responses": responses, "page": state["text"][:800]}
+    if state.get("page_sha256"):
+        actual.update(page_sha256=state["page_sha256"], page_incomplete=state.get("page_incomplete", False))
     return {"status": "passed" if passed else "assertion_failed",
             "expected": {"text": goal["expected"], "responses": goal["responses"]},
-            "actual": {"missing": missing, "responses": responses, "page": state["text"][:800]}}
+            "actual": actual}
 
 
 def attributes(page):
