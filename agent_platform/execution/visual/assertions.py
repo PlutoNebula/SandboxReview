@@ -1,5 +1,6 @@
 """Evidence-gated outcome verification. The judge cannot change the planned checks."""
 
+import re
 from typing import Literal
 
 from pydantic import Field
@@ -11,6 +12,9 @@ from agent_platform.projects.config import StrictModel
 JUDGE = RULES + """
 你是独立的结果核验员。两张 JPEG 按本用例开始、当前的顺序给出。对照 outcome、截图和编号证据，
 检查用户要求的业务结果是否已在本次交互后出现。区分正文、控件属性及图标，允许语义等价的文案或翻译。
+sample.marker 是控制端在隔离测试页面真实生成的 H1 原文，sample.source 为 document_receipt 表示导航后收到了页面请求回执。
+sample.regions 为当前 DOM 中包含该随机值的区域，结合工具记录、回复和截图核实该值是否出现在目标结果位置。
+若画面裁切须核对区域原文。工具回执不能替代回复，回复也不能替代回执。
 只点按钮、输入回显、用户指令中的答案、加载提示、打开无关面板、成功状态码都不能单独证明完成。
 对照新增内容与交互前状态，历史旧结果不能作为本次证据。任务未完成、异常或相互矛盾时不得判通过。
 不要引用不存在的证据，不得改变预期。只给可公开的简短观察，禁止输出推理过程。
@@ -28,6 +32,8 @@ class Judgment(StrictModel):
 
 CONFIRM = RULES + """
 独立检查这条用例的每个成功条件。第一张为操作前，第二张为当前截图。只承认可由所给证据看到的结果。
+若 evidence.sample 存在，marker 是隔离测试页面 H1 原文，regions 列出了该值在当前 DOM 的候选位置。
+独立确认结果区域与回复语义。确认满足时 quote 只摘录原始随机值，不含符号前缀或空格，region_id 取真实的回复区域。
 把 outcome 要求的结果位置与真正显示结果的位置分开比较。在另一个面板、通知、输入回显、聊天消息中
 看到相同内容不能代替指定视图中的记录。HTTP 200 只能说明请求成功，不能推断响应字段值。
 刷新、重开、切换等动作须在 actions 中实际发生，不能由当前页面倒推操作。仅针对 outcome 的要求判断，
@@ -35,7 +41,7 @@ CONFIRM = RULES + """
 返回 JSON {"verdict":"met","surface":"实际看到结果的界面区域","region_id":"r1","quote":"目标区域文字中的连续短原文",
 "observation":"已证实和未证实的具体结果"}。verdict 仅 met、uncertain、not_met，不能核实的 quote 可为空。
 若要求在独立列表/面板查看记录，必须找到该列表中的本次标识，优先引用包含条目的列表区域，切勿引用主内容中相同的通知。
-只引用一处实际结果，不要拼接。若 state.regions 存在，met 必须另给 region_id 如 "r2"，quote 应取能区分该条目的短标识，必须在
+只引用一处实际结果，优先摘录最短的独立结果值或标记，省略装饰、图标及前缀，不要拼接。若 state.regions 存在，met 必须另给 region_id 如 "r2"，quote 应取能区分该条目的短标识，必须在
 该目标区域的可见文本或其控件标签内。列表类结果须在同一区域核对本次条目和对应行的图标或状态，
 区分处理中、待处理和成功。不能引用其他面板的文字来证明本区域结果。不要输出推理过程。"""
 
@@ -73,6 +79,11 @@ def intermediate_step(goal, steps):
     return None
 
 
+def action_history(steps):
+    return [{k: s[k] for k in ("action", "control", "value", "status", "frame")
+             if k in s and (k != "value" or s["action"] != "otp")} for s in steps[:-1]]
+
+
 async def confirm_result(model, goal, steps, proof, before, jpeg, middle=None):
     """A second reader must locate the result on the requested surface, without seeing the first verdict."""
     page = steps[-1]["page"]
@@ -80,8 +91,7 @@ async def confirm_result(model, goal, steps, proof, before, jpeg, middle=None):
     payload = {"case": goal, "state": page, "before_frame": steps[0]["frame"],
                "new_regions": [r["id"] for r in page.get("regions", []) if not any(
                    old["id"] == r["id"] and old.get("role") == r.get("role") for old in initial.get("regions", []))],
-               "actions": [{k: step[k] for k in ("action", "control", "frame", "status") if k in step}
-                           for step in steps[:-1]], "evidence": proof}
+               "actions": action_history(steps), "evidence": proof}
     if middle:
         payload["middle"] = middle[0]
     for attempt in range(2):
@@ -91,9 +101,10 @@ async def confirm_result(model, goal, steps, proof, before, jpeg, middle=None):
             result = Confirmation.model_validate(raw).model_dump(exclude_none=True)
             if page.get("regions") and result["verdict"] == "met" and not result.get("region_id"):
                 raise ValueError("missing region")
-            if middle and attempt == 0 and result["verdict"] == "met" and not located(result, page):
-                payload["correction"] = ("上一条引文无法在最后一帧指定区域定位。只允许引用第三张图中当前可见的"
-                                         "短原文，不能引用中间状态。无法定位时返回 uncertain。")
+            if (attempt == 0 and (middle or "sample" in proof)
+                    and result["verdict"] == "met" and not located(result, page)):
+                payload["correction"] = ("上一条引文无法在最后一帧指定区域定位。请从当前区域复制最短的独立结果原文，"
+                                         "不包含图标与前缀，不引用中间状态。无法定位时返回 uncertain。")
                 continue
             break
         except ValueError:
@@ -106,13 +117,17 @@ async def confirm_result(model, goal, steps, proof, before, jpeg, middle=None):
 
 
 def located(result, page):
-    quote = " ".join(result["quote"].split())
+    def normalized(text):
+        # A decorated inline label and its punctuation can be separate DOM nodes.
+        return re.sub(r" +(?=[，。！？：；])", "", " ".join(text.split()))
+
+    quote = normalized(result["quote"])
     candidates = [page["text"], *page["texts"], *(c.get("label") or "" for c in page["controls"])]
     if page.get("regions"):
         area = result.get("region_id")
         candidates = [r["text"] for r in page["regions"] if r["id"] == area]
         candidates.extend(c.get("label") or "" for c in page["controls"] if area and c.get("region") == area)
-    return bool(quote) and any(quote in " ".join(t.split()) for t in candidates)
+    return bool(quote) and any(quote in normalized(t) for t in candidates)
 
 
 def evaluate(goal, state, requests):
@@ -135,6 +150,31 @@ def evaluate(goal, state, requests):
 def attributes(page):
     fields = ("tag", "role", "label", "disabled", "checked", "pressed", "selected", "expanded", "state")
     return [{k: row[k] for k in fields if row.get(k) is not None} for row in page.get("controls", [])]
+
+
+def sample_proof(delivered, marker, initial, current, entered):
+    """Bind a fresh UI result to a tool, document read and delivered response, in order."""
+    if (not marker or marker not in current["text"] or marker in initial["text"]
+            or any(marker in str(value) for value in entered)):
+        return None
+    tool = navigation = receipt = observed = proof = None
+    for index, call in enumerate(delivered, 1):
+        seq = call.get("seq", index)
+        ack = call.get("sample_receipt") or {}
+        if (navigation and ack.get("after_call") == seq - 1 and navigation <= seq - 1
+                and ack.get("path") == "/sample" and ack.get("status") == 200):
+            receipt = seq
+        if tool and call.get("sample_in_request"):
+            observed = seq
+        if tool and (receipt or observed) and call.get("sample_in_response"):
+            proof = {"marker": marker, "verified": True, "tool_call": navigation or tool,
+                    "read_call": receipt or observed, "reply_call": seq,
+                    "source": "document_receipt" if receipt else "model_context"}
+        if call.get("tools"):
+            tool = tool or seq
+            if call.get("sample_navigation"):
+                navigation = seq
+    return proof
 
 
 def collect_proof(goal, steps, requests, calls, marker):
@@ -167,12 +207,19 @@ def collect_proof(goal, steps, requests, calls, marker):
     if any(e["direction"] == "in" for e in sockets):
         evidence["socket"] = (sockets[:2] + sockets[-8:]) if len(sockets) > 10 else sockets
     delivered = [c for c in calls if c.get("delivered") and c.get("http_status") == 200]
-    if delivered and len(delivered) == len(calls):
+    # A failed attempt remains in the audit trail. Only a later successful
+    # delivery can recover it. Never reuse a result preceding the last error.
+    if delivered and delivered[-1] is calls[-1]:
         evidence["model"] = delivered
-        if (marker and marker in current["text"] and marker not in initial["text"]
-                and any(c.get("tools") for c in delivered)
-                and any(c.get("sample_in_request") and c.get("sample_in_response") for c in delivered)):
-            evidence["sample"] = {"marker": marker, "verified": True}
+        last_failed = max((c.get("seq", 0) for c in calls if not c.get("delivered")
+                           or c.get("http_status") != 200), default=0)
+        if last_failed:
+            evidence["model_retries"] = [c.get("seq") for c in calls if not c.get("delivered")
+                                         or c.get("http_status") != 200]
+        sample = sample_proof(delivered, marker, initial, current, entered)
+        if sample and sample["reply_call"] > last_failed:
+            sample["regions"] = [r["id"] for r in current.get("regions", []) if marker in r["text"]]
+            evidence["sample"] = sample
     return evidence
 
 
@@ -192,8 +239,7 @@ async def verify(model, goal, steps, requests, calls, marker, before, jpeg, *, m
             proof[key] = {"frame": mid["frame"], "outbound": forward[key], "return": backward[key]}
     missing = sorted(set(goal["proof"]) - proof.keys())
     payload = {"case": goal, "state": current, "before_frame": steps[0]["frame"],
-               "actions": [{k: s[k] for k in ("action", "control", "status", "frame") if k in s}
-                           for s in steps[:-1]], "evidence": proof, "missing": missing,
+               "actions": action_history(steps), "evidence": proof, "missing": missing,
                "requests": requests[-15:], "hard_checks": result["actual"]}
     result["expected"].update(outcome=goal["outcome"], proof=goal["proof"])
     actual = result["actual"]
@@ -201,7 +247,7 @@ async def verify(model, goal, steps, requests, calls, marker, before, jpeg, *, m
         payload["middle"] = middle[0]
         actual["middle_frame"] = mid["frame"]
     actual.update(proof=proof, missing_proof=missing, before_frame=steps[0]["frame"])
-    for _ in range(2):
+    for attempt in range(2):
         try:
             raw = await model.ask(JUDGE + (ROUND_TRIP if middle else ""), payload, jpeg, before=before,
                                   **({"intermediate": middle_jpeg} if middle else {}))
@@ -209,6 +255,13 @@ async def verify(model, goal, steps, requests, calls, marker, before, jpeg, *, m
             refs = set(judgment.refs)
             if refs - proof.keys() or (judgment.verdict == "met" and (missing or set(goal["proof"]) - refs)):
                 raise ValueError("Invalid evidence reference")
+            if (not attempt and not missing and judgment.verdict != "met"
+                    and proof.get("sample", {}).get("regions") and "sample" in goal["proof"]):
+                actual["initial_judge"] = {k: clean(v) if isinstance(v, str) else v
+                                           for k, v in judgment.model_dump().items()}
+                payload["correction"] = ("结果存在跨来源分歧。核对 sample.regions 内的实际文字及上下文、图像、"
+                                         "工具回执和用户输入。若矛盾仍存在或证据不充分，请保留未满足或不确定。")
+                continue
             actual["judge"] = judgment.model_dump()
             break
         except ValueError:

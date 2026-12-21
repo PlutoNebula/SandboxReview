@@ -27,6 +27,9 @@ class Handler(BaseHTTPRequestHandler):
         # A real, isolated page. The random content is unknown to both planners.
         body = f"<html><title>Test page</title><body><h1>{sys.argv[1]}</h1></body></html>"
         self.reply(200, body.encode(), "text/html; charset=utf-8")
+        # The next model request carries an acknowledgement of the served
+        # document, never its marker. The value is not forwarded to a model.
+        self.server.sample_after = self.server.seq
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
@@ -37,7 +40,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(413)
         self.server.seq += 1
         seq = self.server.seq
-        req = {"seq": seq, "path": path, "payload": json.loads(self.rfile.read(length))}
+        req = {"seq": seq, "path": path, "payload": json.loads(self.rfile.read(length)),
+               "sample_after": self.server.sample_after}
+        self.server.sample_after = None
         (ROOT / "part").write_text(json.dumps(req))
         os.replace(ROOT / "part", ROOT / "model_request.json")
         for _ in range(380):
@@ -53,4 +58,5 @@ class Handler(BaseHTTPRequestHandler):
 
 server = HTTPServer(("127.0.0.1", 18941), Handler)
 server.seq = 0
+server.sample_after = None
 server.serve_forever()

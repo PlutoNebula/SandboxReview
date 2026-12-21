@@ -20,6 +20,8 @@ RULES = """你是隔离测试环境中的 Web 功能验收员。只返回一个 
 不得将静态推测或模型意见当作实测结论。"""
 PLAN = RULES + """
 先从项目说明提取用户实际要完成的核心工作，再结合首帧和静态线索生成至多 max_cases 项。
+若 push_changes 包含可通过界面验证的改动，在保留核心任务的前提下优先增加一项变更相关的业务操作及结果复核，
+关联 findings 编号，尽量覆盖重开、刷新或再次查询。两版只使用合成数据，不输入真实身份信息或联系方式。
 优先覆盖用户输入→实际处理→核对结果的完整流程。第一项必须是核心交互。半数以上聚焦核心功能及其结果、
 历史、持久化或错误恢复。设置、导航、主题、语言、首页展示合计最多两项。未配置的外部功能应报告未覆盖。
 每项从首页新浏览器上下文开始，服务端数据可能延续。不要假设一定空白。避免伪造接口、错误文案和选择器。
@@ -146,6 +148,9 @@ class Decision(StrictModel):
         control = next((entry for entry in controls if entry["id"] == self.target), None)
         if targeted and (not control or control["disabled"]):
             raise ValueError("当前帧没有这个可用控件，请重新定位。")
+        if (self.action in {"click", "press"} and control.get("tag") == "A"
+                and SAMPLE in (control.get("label") or "")):
+            raise ValueError("测试页只允许由被测应用访问。请留在应用中核验回复与读取回执。")
         if self.action == "fill" and control.get("tag") in {"BUTTON", "A", "SELECT"}:
             raise ValueError("fill 需要可编辑的输入框。")
         if (self.action in {"fill", "select", "press"}) != (self.value is not None):

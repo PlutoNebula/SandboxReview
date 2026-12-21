@@ -45,6 +45,34 @@ def parse(parts):
     return data
 
 
+def parse_script(language, code):
+    """Retry implicit TS member separators only at a parser-inserted closing brace."""
+    parser = Parser(language)
+    raw = code.encode()
+    tree = parser.parse(raw)
+    if not tree.root_node.has_error:
+        return tree
+    # Some grammars close a type too early before a field beginning with a
+    # keyword. Only a legal newline separator may be inserted. Keep line IDs.
+    pending = [tree.root_node]
+    offsets = set()
+    while pending:
+        node = pending.pop()
+        if (node.is_missing and node.type == "}" and node.parent.type in {"interface_body", "object_type"}
+                and node.prev_named_sibling and node.prev_named_sibling.type == "property_signature"
+                and re.match(rb"[ \t]*\r?\n[ \t]*[a-zA-Z_$][\w$]*\??\s*:", raw[node.start_byte:])):
+            offsets.add(node.start_byte)
+        pending.extend(child for child in node.children if child.has_error)
+    if not offsets:
+        return tree
+    pieces, start = [], 0
+    for end in sorted(offsets):
+        pieces.append(raw[start:end])
+        start = end
+    retry = parser.parse(b";".join([*pieces, raw[start:]]))
+    return tree if retry.root_node.has_error else retry
+
+
 def _part(data, part, bound, free):
     kind, code, offset = part["kind"], part["code"], part["line"]
     locals_ = set(part.get("locals", ()))
@@ -59,7 +87,7 @@ def _part(data, part, bound, free):
             data["calls"].append({"owner": "", "name": code, "line": offset, "kind": kind, "part": kind})
         return
     lang = _grammar(part.get("lang") in {"tsx", "jsx", "js", "mjs", "cjs"})[0]
-    tree = Parser(lang).parse(code.encode())
+    tree = parse_script(lang, code)
     if tree.root_node.has_error:
         data["gaps"].append({"reason": "syntax_error", "part": kind, "line": offset})
         return

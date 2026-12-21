@@ -61,6 +61,8 @@ async def check_push(workspace, profile, task, *, run_id, attempt, report_dir, o
         await asyncio.gather(scan, return_exceptions=True)
     reports = {"json": path, "static": folder / "static.json", "markdown": folder / "summary.md",
                "manifest": folder / "manifest.json"}
+    if report.get("replay"):
+        reports["replay"] = folder / report["replay"]
     verdict = report["status"]
     print(f"[push] 静态 {report['stages']['static']} · 双版本 {report['stages']['dynamic']} · {verdict}", flush=True)
     return OperationResult(verdict, reports, data=report, code=report["gate"]["exit_code"])

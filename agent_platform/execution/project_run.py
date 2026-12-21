@@ -110,6 +110,8 @@ def assemble_cases(evidence, directory, suite):
             assertion = next((step for step in reversed(case["steps"]) if step.get("action") == "verify"
                               and step.get("status") == case["status"] and "expected" in step), None)
             case["comparison_step"] = assertion["id"] if assertion else None
+            # Keep the contract and the raw interaction fingerprint for provenance only.
+            case["contract_sha256"] = case["input_sha256"]
             interactions = [(step["action"], step.get("control"), step.get("value")) for step in case["steps"]
                             if step["action"] in {"fill", "click", "press", "select", "otp"}]
             case["input_sha256"] = digest(canonical([case["input_sha256"], interactions]))
@@ -204,6 +206,11 @@ async def _execute(profile, side, revision, session, visual, review, interactive
             if shared_plan is not None:
                 context["push_changes"] = {key: review.get("diff", {}).get(key, [])[:40]
                                            for key in ("changed_files", "referenced_files")}
+                impact = review.get("diff", {}).get("impact", {})
+                context["push_changes"]["symbols"] = [
+                    {"path": change["path"], "symbol": change["symbol"]}
+                    for change in impact.get("changes", []) if not change["symbol"].startswith("<")
+                ][:30]
                 if shared_plan:
                     context["shared_plan"] = shared_plan
             evidence["planning_input_sha256"] = digest(canonical(context))

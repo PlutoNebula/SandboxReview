@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
+<title>双版本浏览器验收</title>
+<style>
+:root{color-scheme:light;--ink:#152d3a;--sea:#006b64;--border:#d9e2e1}
+*{box-sizing:border-box}body{margin:0;background:#f2f5f4;color:var(--ink);font:15px/1.68 "Segoe UI","Microsoft YaHei",sans-serif}main{max-width:1270px;margin:auto;padding:22px}section,header{background:white;border-radius:16px;padding:22px 26px;margin-bottom:16px;border:1px solid var(--border)}header{background:#112e39;color:#f5ffff;border:0}header small{color:#9edcd2;letter-spacing:.09em}h1,h2,p,h3{margin:0 0 10px}h1{font-size:30px;line-height:1.35}h2{font-size:21px}h3{font-size:16px}a{color:var(--sea);text-underline-offset:4px}b{font-weight:620}.mono,code,pre,small{font:14px/1.55 Consolas,monospace}p,code,pre,td,.mono,small,summary{overflow-wrap:anywhere}pre{white-space:pre-wrap;max-height:300px;overflow:auto;background:#f5f7f7;padding:12px}details{padding:8px 0;border-top:1px solid var(--border)}summary{cursor:pointer;font-weight:600}table{width:100%;border-collapse:collapse;margin:8px 0 14px;text-align:left;font-size:14px}th,td{border-bottom:1px solid var(--border);padding:10px 12px;vertical-align:top}th{background:#f1f6f5}td:first-child{font-weight:600}tr:last-child td{border:0}
+.row,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.row{justify-content:space-between}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.pane{min-width:0;background:#f5f8f8;border:1px solid var(--border);border-radius:10px;padding:13px}.pane img{width:100%;display:block;border-radius:6px;margin:8px 0;background:white}.pane img[hidden]{display:none}.muted{color:#546b76;font-size:14px}.flag{display:inline-block;color:#065e59;background:#d8faf1;font-size:14px;border-radius:18px;padding:3px 11px;font-weight:bold}.bad{background:#ffe5dc;color:#933819}.warn{background:#fff0c7;color:#805108}.tools{margin:12px 0}button,select{font:inherit;color:var(--ink);background:white;padding:6px 12px;border-radius:8px;border:1px solid #bed1d1;cursor:pointer;max-width:100%}button:hover,.active{color:white;background:var(--sea)}input{min-width:80px;accent-color:var(--sea);flex:1}#goal{font-weight:bold;color:var(--sea)}.note{border-left:3px solid #018677;padding:8px 14px;background:#f1f8f5;margin:10px 0 15px}.wrap{overflow:auto}#findings p{margin-top:8px}
+@media(max-width:800px){main{padding:8px}section,header{padding:15px}.grid{grid-template-columns:1fr}h1{font-size:24px}th,td{padding:8px 5px}.tools{gap:5px}button{padding:6px 9px}table{font-size:13px}}
+</style></head><body><main>
+<header><small>SANDBOXREVIEW　 /　 BASE × HEAD</small>
+<div class="row"><h1 id="project"></h1><span id="gate" class="flag"></span></div>
+<p class="mono" id="range"></p><p id="reasons"></p><small id="receipt"></small></header>
+<section id="reference" hidden><h2>与上次审查对照</h2><div id="refbody"></div></section>
+<section><h2>逐项判定</h2><div id="results" class="wrap"></div><p class="muted">逐项查看独立执行结果和 AI 联合核验。若缺少完整证据，门禁会单独列出。静态意见仍需复核。</p></section>
+<section><h2>并排回放</h2>
+<div class="tools"><select id="case" aria-label="选择场景"></select><button id="start">开头</button><button id="prev">← 上一步</button><button id="play">播放</button><button id="next">下一步 →</button><button id="end">最终断言</button></div>
+<div class="tools"><input type="range" min="0" id="slider" aria-label="按动作序号浏览"><span id="pos"></span></div>
+<div id="goal"></div><div class="note" id="verdict"></div>
+<div class="grid"><div class="pane" id="base"></div><div class="pane" id="head"></div></div>
+<p class="muted">左右键切换动作。两边独立操作，按步骤序号浏览。较短的一侧停在最后一帧。点击“最终断言”可分别跳到决定结果的步骤。</p></section>
+<section><h2>增量静态审查</h2><div id="scan"></div><div id="findings"></div></section>
+<section><h2>原始记录</h2><p id="links"></p><p class="muted" id="run"></p>截图与摘要嵌入本页，可离线查看。查看源文件时请保留归档目录结构。</section>
+</main><script>
+const data=@@DATA@@;
+const $=id=>document.getElementById(id);
+const add=(parent,tag,txt,cls)=>{let el=document.createElement(tag);if(txt!=null)el.textContent=txt;if(cls)el.className=cls;parent.append(el);return el};
+const label=s=>({passed:'通过',assertion_failed:'断言失败',incomplete:'未完成',inconclusive:'证据不足',input_changed:'业务输入不同',failure_changed:'失败变化',existing_failure:'已有失败',regression_candidate:'新增回归候选',recovered:'恢复通过',equivalent:'等价',uncertain:'不确定',different:'不同',required_gap:'必测缺口',optional_gap:'选测缺口',unverified_findings:'静态发现待核实',static:'静态审查',block:'阻断',warn:'警告',allow:'允许',failed:'失败'}[s]||s||'—');
+function table(el,head,rows){
+ const t=add(el,'table'),tr=add(add(t,'thead'),'tr');for(const k of head)add(tr,'th',k);
+ const body=add(t,'tbody');for(const r of rows){const tr=add(body,'tr');for(const cell of r)add(tr,'td',cell)}
+}
+function details(el,title,txt){const d=add(el,'details');add(d,'summary',title);add(d,'pre',typeof txt==='string'?txt:JSON.stringify(txt,null,2));return d}
+const ss=['base','head'],g=data.gate;
+document.title=$('project').textContent=data.name+' · 双版本验收';
+$('range').textContent=data.requested.base.slice(0,12)+'  →  '+data.requested.head.slice(0,12)+'　 /　'+data.sides.base.browser_model;
+$('gate').textContent=label(g.decision)+' · CLI '+g.exit_code+' · '+g.conclusion;
+$('gate').classList.add(g.decision==='block'?'bad':g.decision==='warn'?'warn':'ok');
+$('reasons').textContent=g.reasons.map(x=>[label(x.action),label(x.reason),label(x.case)].join(' · ')).join('　/　')||'已完成所有必要检查';
+$('receipt').textContent=ss.map(k=>{const s=data.sides[k];return k.toUpperCase()+'  '+Object.keys(s.frames).length+' 帧 · 视觉请求成功 '+s.vision+' 次 · 应用模型交付 '+s.delivered+' 次 · '+(s.sandbox_destroyed?'已回收':'回收待确认')}).join('　 /　');
+if(data.reference){$('reference').hidden=false;const ref=data.reference;add($('refbody'),'p',ref.scope);table($('refbody'),['指标','上次','本次'],ref.rows);for(const p of ref.notes)add($('refbody'),'p',p);
+ const links=add($('refbody'),'div',null,'tools');
+ for(const link of ref.archives||[])add(links,'a',link.title).href='../../'+link.run+'/'+link.file
+}
+table($('results'),['场景','Base','Head','输入语义','判定'],data.cases.map(c=>[c.title+(c.base.required||c.head.required?' · 必测':' · 选测'),label(c.base.status),label(c.head.status),label(c.semantic.inputs),label(c.status)]));
+for(const c of data.cases){const choice=add($('case'),'option',c.title);choice.value=c.id}
+add($('case'),'option','全部截图').value='';
+let timer=null,i=0,max=0,tracks={},current=null;
+function stop(){clearInterval(timer);timer=null;$('play').textContent='播放'}
+function draw(k,n){
+ const pane=$(k),s=data.sides[k],items=tracks[k],step=items[Math.min(n,items.length-1)];pane.replaceChildren();
+ const top=add(pane,'div',null,'row');add(top,'b',k.toUpperCase()+' · '+(s.commit||'').slice(0,7));
+ if(!step){add(pane,'p','未获得这一侧的步骤证据');return}
+ add(top,'span',step.frame+' · '+(Math.min(n,items.length-1)+1)+'/'+items.length,'mono');
+ if(s.frames[step.frame]){let img=add(pane,'img');img.alt=k+' '+step.title;img.src=s.frames[step.frame]}else add(pane,'p','截图缺失');
+ add(pane,'b',[step.action,step.control,step.status,step.final?'最终断言':''].filter(Boolean).join(' · '));
+ if(step.value)add(pane,'p',step.value,'note');add(pane,'p',step.note||step.error||step.title);
+ if(step.error&&step.note)add(pane,'p',step.error,'muted');
+ if(step.result){add(pane,'p',step.result.judge?.observation||'');details(pane,'核验与工具回执',step.result)}
+ if(step.signals)details(pane,'控件状态、接口、WebSocket 与控制台',step.signals);
+}
+function show(n,final=false){
+ i=Math.max(0,Math.min(n,max));$('slider').value=i;$('pos').textContent=final?'最终断言':(i+1)+' / '+(max+1);
+ for(const k of ss){const idx=final?tracks[k].findIndex(x=>x.final):-1;draw(k,idx<0?i:idx)}
+ if(i===max)stop()
+}
+function select(){
+ stop();current=data.cases.find(x=>x.id===$('case').value);
+ for(const k of ss)tracks[k]=data.sides[k].steps.filter(x=>!current||x.case===current.id);
+ max=Math.max(0,...ss.map(k=>tracks[k].length-1));$('slider').max=max;
+ $('goal').textContent=current?current.title+' · '+label(current.status):'所有帧';
+ $('verdict').textContent=current?[current.semantic.reason,current.semantic.observation].filter(Boolean).join(' '):'从首帧开始查看两侧的动作与恢复过程。';
+ if(current)for(const k of ss){
+  const c=current[k];if(c.retries?.length)add($('verdict'),'p',k.toUpperCase()+' 恢复记录 · '+c.retries.join('、')+' 未通过，最终在 '+c.comparison_step+' 通过。')
+ }
+ show(current?max:0,!!current)
+}
+$('case').onchange=select;$('start').onclick=()=>{stop();show(0)};$('prev').onclick=()=>{stop();show(i-1)};$('next').onclick=()=>{stop();show(i+1)};
+$('end').onclick=()=>{stop();show(max,!!current)};$('slider').oninput=e=>{stop();show(Number(e.target.value))};
+$('play').onclick=()=>{if(timer)return stop();if(max===0)return;if(i===max)show(0);$('play').textContent='暂停';timer=setInterval(()=>show(i+1),2200)};
+window.addEventListener('keydown',e=>{if(!e.target.matches('input,select')&&['ArrowLeft','ArrowRight'].includes(e.key)){stop();show(i+(e.key==='ArrowRight'?1:-1))}});
+select();
+const scan=data.static,s=scan.summary||{};
+add($('scan'),'p',[scan.status,(s.files_reviewed||0)+' 个文件',(s.chunks_reviewed||0)+' 个分块',scan.findings.length+' 条保留意见',(s.rejected_comments||0)+' 条引用被拒'].join(' · '));
+if(scan.gaps.length)details($('scan'),'覆盖缺口 · '+scan.gaps.length,scan.gaps);
+if(scan.rejections.length)details($('scan'),'引用拒绝原因',scan.rejections);
+if(scan.project_summary)details($('scan'),'静态审查摘要',scan.project_summary);
+for(const item of scan.findings){const d=add($('findings'),'details');add(d,'summary',[item.severity,item.side,item.path+':'+item.start_line,item.title].join(' · '));add(d,'pre',item.evidence);add(d,'p',item.content);add(d,'p',item.suggestion,'muted')}
+for(const f of ['report.json','summary.md','base/evidence.json','head/evidence.json',...(scan.status?['static.json']:[])]){add($('links'),'a',f).href=f;add($('links'),'span','　')}
+for(const k of ss)for(const name of data.sides[k].traces){
+ add($('links'),'a',k+' / '+name).href=k+'/artifacts/'+name;add($('links'),'span','　')
+}
+$('run').textContent='RUN  '+data.run_id;
+</script></body></html>

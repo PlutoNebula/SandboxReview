@@ -7,6 +7,8 @@ __pycache__/
 sandbox_observations.jsonl
 sandbox_sessions/
 /reports/
+# Generated local diagrams may contain case studies. Publish reviewed copies from docs/.
+/output/pdf/
 /.sandboxreview/
 .env
 .env.*

@@ -5,6 +5,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from agent_platform.execution.project_run import run_side
+from agent_platform.execution.visual.planning import Plan
 from agent_platform.persistence.archive import inventory
 from agent_platform.projects.config import Profile, inside
 from agent_platform.projects.source import commit_at
@@ -12,6 +13,8 @@ from agent_platform.reporting.comparison import assertion_counts, comparisons, f
 from agent_platform.reporting.project_markdown import render
 from agent_platform.reporting.storage import write_json
 from agent_platform.reporting.gate import apply_gate
+from agent_platform.reporting.semantic import visual_comparisons
+from agent_platform.reporting.pair_replay import write_pair_replay
 from agent_platform.reporting.push import merge_push
 
 
@@ -27,12 +30,19 @@ def side_brief(result, label):
 
 async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None, run_id=None, attempt=1,
                      use_ai=True, on_side=None, git_provider=None, archive_root=None, review=None, interactive=False,
-                     vision_client=None, visual=None, required_goals=None, push_scan=None):
+                     vision_client=None, visual=None, required_goals=None, push_scan=None, visual_plan=None):
     """An explicit single-version reviewer can drive the browser independently of DeepSeek summaries."""
     if vision_client is not None and (base is not None or head is not None):
         raise ValueError("A live reviewer is only supported for single-version acceptance.")
     if (base is None) != (head is None):
         raise ValueError("Provide both full commit SHAs for a comparison.")
+    if visual_plan is not None:
+        if not (visual and base and push_scan is not None):
+            raise ValueError("A shared visual plan requires a dual visual push check.")
+        visual_plan = Plan.model_validate(visual_plan).model_dump(exclude_none=True)
+        if len(visual_plan["cases"]) > profile.config.max_cases or len({
+                c["id"] for c in visual_plan["cases"]}) != len(visual_plan["cases"]):
+            raise ValueError("Invalid case count or duplicate case ID")
     identifiers = {"base": base, "head": head} if base is not None else {
         "single": "HEAD" if profile.config.source == "git" else None}
     run_id = run_id or uuid4().hex
@@ -51,7 +61,7 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
     if push_scan is not None and visual:
         review = await push_scan
         write_json(directory / "static.json", review)
-        shared_plan = {}
+        shared_plan = visual_plan or {}
     for label, revision in identifiers.items():
         try:
             try:
@@ -87,7 +97,10 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
         write_json(path, report)
         if on_side:
             await on_side(label, report["sides"][label])
-    results = comparisons(sides)
+    if base and visual:
+        results = await visual_comparisons(sides, directory)
+    else:
+        results = comparisons(sides)
     status, counts = final_status(sides, results)
     report.update(status=status, counts=counts, results=results, finished_at=datetime.now(timezone.utc).isoformat())
     if "single" not in sides:
@@ -116,6 +129,13 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
     write_json(path, report)
     report["summary_mode"] = await render(report, directory, use_ai=use_ai)
     report["markdown"] = "summary.md"
+    if base and visual:
+        try:
+            replay = await asyncio.to_thread(write_pair_replay, directory, report)
+            report["replay"] = replay.name
+        except (ValueError, KeyError, OSError, TypeError) as error:
+            report["replay_error"] = type(error).__name__
+            print(f"[replay] 未生成回放 · {type(error).__name__}")
     write_json(path, report)
     inventory(directory, report)
     print(f"[acceptance] {status} · {path}", flush=True)

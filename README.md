@@ -4,7 +4,7 @@
 
 SandboxReview 是一个在本机运行的代码审查与 Web 回归测试工具。它按调用关系组织增量审查，用 Playwright 在 Base 和 Head 上执行固定用例或 AI 规划的场景，按断言比较结果。CLI、FastAPI、报告和 GitHub Check 共用同一份合并判定。
 
-[快速开始](#快速开始) · [双版本验收](#双版本验收) · [合并门禁](#合并门禁) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
+[快速开始](#快速开始) · [双版本验收](#双版本验收) · [工作流图](docs/workflow.md) · [九页 PDF](docs/workflow.pdf) · [合并门禁](#合并门禁) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
 
 ## 一行删除会影响哪些页面
 
@@ -68,6 +68,16 @@ uv run --locked compare_projects.py compare portal $before $after --no-ai
 uv run --locked compare_projects.py push-check portal $before $after
 ~~~
 
+### 如何核对审查结论
+
+| 想确认什么 | 平台怎样核验 | 在哪里查看 |
+| --- | --- | --- |
+| AI 引用的是哪一版代码 | 每个引用编号绑定版本、文件、行号和原文。控制端检查引用是否来自本次展示的源码或差异。所有候选都被拒绝时，记录静态覆盖缺口 | `static.json` 的 `comments`、`warnings` 和 `diff.coverage_gaps` |
+| 浏览器是否真正完成任务 | 视觉核验结合截图、DOM 和用例要求的接口或模型证据。读取隔离测试页时，还要把工具调用、读取证据、已交付回复和页面中的新结果对应起来 | 两侧的 `evidence.json` 和并排回放 `review.html` |
+| 两侧的操作是否代表同一件事 | AI 一次接收双方的实际输入、预期、结果和最终截图。程序核对证据 ID 与单侧断言。缺少必要证据时保留缺口 | `report.json` 的 `results[].semantic` 与 `gate.reasons` |
+
+例如，两次都查询同一订单，一次点击提交，另一次按回车，模型可以判定输入等价。如果查询的是不同订单，即使页面显示的金额相同，也不能据此确认通过。固定套件仍按用例和断言逐项比较。
+
 ## 合并门禁
 
 程序按用例 ID 和断言 ID 对齐输入、预期与实际值。一个用例同时出现历史错误和新增回归时，两条结果都会保留。以下为默认策略。
@@ -90,7 +100,7 @@ uv run --locked compare_projects.py push-check portal $before $after
 
 `report.json` 中的 `execution_status` 记录执行是否完整，`gate` 保存判定、原因和生效策略。要让 GitHub 强制执行门禁，请将 `OpenSandbox Web Regression` 配置为目标分支的必需检查。详见[门禁规则和证据字段](docs/regression-gate.md)。
 
-终端会打印 `report.json` 路径。同目录下的 `summary.md` 给出逐项比较，`base/artifacts/` 和 `head/artifacts/` 保存两侧的截图和已采集的 Playwright Trace。
+终端会打印 `report.json` 路径。同目录下的 `summary.md` 给出逐项比较，`base/artifacts/` 和 `head/artifacts/` 保存两侧的截图和已采集的 Playwright Trace。视觉双版本任务还会生成 `review.html`。选择场景后可跳到两侧各自的最终断言，或从第一步并排回放。两侧动作序号只用于浏览。
 
 ## 让 AI 检查一个项目
 
@@ -108,6 +118,8 @@ uv run --locked file_agent.py check portal --mode combined --headless --goal "ho
 
 ## 从一次 Push 到一份报告
 
+[在线阅读九张 Mermaid 流程图](docs/workflow.md) · [打开带书签和页内导航的 PDF](docs/workflow.pdf)
+
 ~~~mermaid
 flowchart LR
     A["CLI / FastAPI / GitHub"] --> B["推送前后两个 SHA"]
@@ -122,8 +134,8 @@ flowchart LR
 ~~~
 
 - **静态范围**按修改行、依赖和反向调用关系分组。共享依赖的文件进入同一队列，独立队列可并发执行。
-- **动态验收**在两个独立环境中依次运行。已有固定用例时，静态审查和浏览器任务可以并发启动。没有固定用例时，两侧共用一份 AI 计划，分别根据实时页面操作。
-- **结果判定**由程序完成。输入或预期变化会单列，启动失败、超时或必测证据缺失会标为无法判定。静态意见由开发者复核。
+- **动态验收**依次启动 Base 和 Head 两个独立沙箱。已有固定用例时，静态审查和浏览器任务可以并发启动。视觉模式先读取静态结果，再根据项目说明和首页生成计划。两侧共用目标和断言，各自根据实时页面操作。
+- **结果判定**分两步。固定用例逐断言比较，视觉用例由 AI 同时核对两侧输入、结果和截图。程序校验引用与证据，再按项目策略计算门禁。静态意见由开发者复核。
 
 使用 `push-check` 可在本地重放一段提交范围。启用 [GitHub Webhook](docs/git.md#通过-github-自动触发) 后，平台读取推送前后的 SHA，按投递 ID 去重。CLI 可以独立运行。需要排队、取消、重试和网页对照时，启动本地 FastAPI。
 
@@ -139,7 +151,7 @@ uv run --locked api_server.py
 | --- | --- |
 | [`agent_platform/static/impact/`](agent_platform/static/impact/) | 多语言解析、符号索引、调用图与增量追踪 |
 | [`agent_platform/reporting/`](agent_platform/reporting/) | 断言比较、门禁、Markdown 和 HTML 回放模板。原 Python 包 `agent_platform.reports` 已迁到这里 |
-| `reports/<项目ID>/<运行ID>/<尝试编号>/` | 本地报告与证据。可从 `summary.md` 查看对照结果，从 `static.json` 复核增量审查 |
+| `reports/<项目ID>/<运行ID>/<尝试编号>/` | 本地报告与证据。可从 `summary.md` 查看对照结果，从 `static.json` 复核增量审查。视觉双版本的 `review.html` 可离线并排回放两侧操作、截图和 AI 对实际输入与结果的联合判定 |
 | `.sandboxreview/` | SQLite 符号缓存和摘要发布锁 |
 
 报告的读取路径和 API 地址保持不变。测试文件、被测项目、运行结果和本地缓存均不随仓库发布。
@@ -148,6 +160,7 @@ uv run --locked api_server.py
 
 | 指南 | 主要内容 |
 | --- | --- |
+| [工作流分图](docs/workflow.md) · [PDF](docs/workflow.pdf) | 从任务分发到门禁与归档，每张图附对应源码模块 |
 | [项目接入](docs/projects.md) | Python / Node.js 项目配置、固定用例、模型设置、浏览器核验 |
 | [Git 与 GitHub](docs/git.md) | Diff 分组、双提交审查、分支过滤、Webhook 和 Checks |
 | [合并门禁与调用链](docs/regression-gate.md) | 逐断言判定、追踪深度、组件解析器、索引缓存和覆盖缺口 |

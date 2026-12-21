@@ -147,6 +147,16 @@ def write_replay(directory: Path, combined: dict, review: dict, *, notes: dict |
 
 def export_replay(directory: Path, number=None) -> Path:
     """Export an additional offline copy without replacing the live recording."""
+    if not (directory / "combined.json").is_file() and (directory / "report.json").is_file():
+        from agent_platform.reporting.pair_replay import write_pair_replay
+        report = json.loads((directory / "report.json").read_bytes())
+        if set(report.get("sides", {})) != {"base", "head"} or not any(
+                s.get("mode") == "visual" for s in report["sides"].values()):
+            raise ValueError("需要视觉双版本或联合审查归档。")
+        if number is not None:
+            raise ValueError("双版本回放读取原始断言，不支持指定联合摘要版本。")
+        validate(directory, report)
+        return write_pair_replay(directory, report, name=f"review.{uuid4().hex[:8]}.html")
     combined = json.loads((directory / "combined.json").read_bytes())
     validate(directory, combined)
     latest = directory / "combined.md"

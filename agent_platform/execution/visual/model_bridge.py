@@ -82,15 +82,20 @@ async def serve(sandbox, records, marker, key):
                 response.raise_for_status()
                 body = response.json()
                 calls = check_response(body, path, names)
-                entry.update(response_id=body.get("id"), returned_model=body.get("model"),
-                             tools=calls, sample_in_request=marker in raw.decode(),
-                             sample_in_response=marker in json.dumps(body), delivered=True)
+                entry.update(response_id=body.get("id"), returned_model=body.get("model"), tools=calls,
+                             sample_in_request=marker in json.dumps(payload["messages"]),
+                             sample_in_response=marker in json.dumps(body.get("content", body.get("choices", []))))
+                if any(re.search("navigate|goto|open_url", name, re.I) for name in calls):
+                    entry["sample_navigation"] = True  # check_response validated the URL
+                if item.get("sample_after") == seq - 1 and seq > 1:
+                    entry["sample_receipt"] = {"after_call": seq - 1, "path": "/sample", "status": 200}
                 reply = {"seq": seq, "status": 200, "body": body}
             except (ValueError, KeyError, TypeError, AttributeError, IndexError, httpx.HTTPError) as exc:
                 entry.update(error=type(exc).__name__, delivered=False)
                 reply = {"seq": seq, "status": 400, "body": {"type": "error", "error": {
                     "type": "invalid_request_error", "message": "Isolated model request unavailable"}}}
             await sandbox.files.write_file(ROOT + "/model_reply.json", json.dumps(reply).encode())
+            entry["delivered"] = reply["status"] == 200
 
 
 @asynccontextmanager
