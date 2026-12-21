@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import sys
 from importlib.metadata import version
 from pathlib import Path
@@ -58,8 +59,13 @@ def execute(page, step, base, responses, record):
             if origin(url) != origin(base):
                 raise ValueError("Unexpected navigation origin.")
             response = page.goto(url, wait_until="domcontentloaded")
-            if response is None or not response.ok:
-                raise RuntimeError("The application page did not return HTTP success.")
+            if response is None:
+                raise RuntimeError("Navigation produced no response.")
+            record["navigation"] = {"method": response.request.method, "target": target,
+                                    "status": response.status, "url": response.url,
+                                    "same_origin": origin(response.url) == origin(base)}
+            if not response.ok:
+                raise RuntimeError(f"HTTP {response.status} during navigation.")
             record["actual"] = response.status
         case "click":
             locator.click()
@@ -95,11 +101,42 @@ def execute(page, step, base, responses, record):
                 raise AssertionError("The response field differs from the expected value.")
 
 
+def readonly_handler(page, base, target):
+    """Only the approved document and passive same-origin assets may reach the network."""
+    url = urljoin(base, target)
+
+    def handle(route):
+        request = route.request
+        parts = urlsplit(request.url)
+        if (origin(request.url) != origin(base) or request.method != "GET"
+                or parts.username is not None or parts.password is not None):
+            return route.abort()
+        document = (request.resource_type == "document" and request.frame == page.main_frame
+                    and request.url == url)
+        if not document and not (request.resource_type in {"stylesheet", "font", "image"}
+                                 and re.fullmatch(r"/[\w./-]+\.(css|png|jpe?g|svg|webp|woff2?|ttf)", parts.path)
+                                 and not parts.query):
+            return route.abort()
+        # No implicit redirects: the next URL is not part of the approved visit.
+        try:
+            response = route.fetch(max_redirects=0, timeout=STEP_TIMEOUT)
+            if 300 <= response.status < 400:
+                return route.abort()
+            route.fulfill(response=response)
+        except Error:
+            route.abort()
+    return handle
+
+
 def run_case(browser, base, origins, output, case):
-    context = browser.new_context(locale="zh-CN", service_workers="block")
-    context.route("**/*", lambda route: route.continue_() if origin(route.request.url) in origins else route.abort())
+    readonly = case.get("read_only", False)
+    context = browser.new_context(locale="zh-CN", service_workers="block", java_script_enabled=not readonly)
     context.tracing.start(screenshots=True, snapshots=True, sources=False)
     page = context.new_page()
+    if readonly:
+        context.route("**/*", readonly_handler(page, base, case["steps"][0]["target"]))
+    else:
+        context.route("**/*", lambda route: route.continue_() if origin(route.request.url) in origins else route.abort())
     page.set_default_timeout(STEP_TIMEOUT)
     responses, events, console = {}, [], []
 
@@ -120,7 +157,11 @@ def run_case(browser, base, origins, output, case):
     result = {"id": case["id"], "title": case["title"], "status": "passed", "steps": [],
               "attachments": [], "diagnostics": []}
     try:
+        blocked = None
         for step in case["steps"]:
+            if blocked and (step["action"] != "response" or (step["method"], step["target"]) not in responses):
+                result.setdefault("not_run", []).append({"id": step["id"], "blocked_by": blocked})
+                continue
             event_index, console_index = len(events), len(console)
             record = {"id": step["id"], "action": step["action"], "target": step["target"], "status": "passed"}
             result["steps"].append(record)
@@ -134,7 +175,10 @@ def run_case(browser, base, origins, output, case):
                 record["error"] = str(error)[:1400]
             record.update(page={"url": page.url}, requests=events[event_index:], console_errors=console[console_index:])
             if record["status"] == "execution_error":
-                break
+                navigation = record.get("navigation", {})
+                if not (navigation.get("same_origin") and navigation["status"] >= 400):
+                    break
+                blocked = record["id"]
 
         def attach(name, save):
             try:
@@ -144,6 +188,9 @@ def run_case(browser, base, origins, output, case):
                 result["diagnostics"].append({"artifact": name, "error": clip(str(error))})
 
         attach(f"{case['id']}.png", lambda path: page.screenshot(path=path, timeout=3000))
+        if f"{case['id']}.png" in result["attachments"]:
+            owner = next((s for s in result["steps"] if s["id"] == blocked), result["steps"][-1])
+            owner["frame"] = f"{case['id']}.png"
         if result["status"] == "passed":
             try:
                 context.tracing.stop()
@@ -161,6 +208,7 @@ def run_case(browser, base, origins, output, case):
 def main(configuration, output):
     spec = json.loads(Path(configuration).read_text(encoding="utf-8"))
     output = Path(output)
+    output.mkdir(exist_ok=True)
     base = spec["browser_url"]
     origins = {origin(value) for value in [base, *spec["services"]]}
     with sync_playwright() as playwright:
@@ -170,9 +218,10 @@ def main(configuration, output):
         for case in spec["cases"]:
             print(f"Running {case['id']}", flush=True)
             report["cases"].append(run_case(browser, base, origins, output, case))
+            filename = spec.get("filename", "browser.json")
             temporary = output / "browser.tmp"
             temporary.write_text(json.dumps(report, ensure_ascii=False), encoding="utf-8")
-            temporary.replace(output / "browser.json")
+            temporary.replace(output / filename)
         browser.close()
 
 

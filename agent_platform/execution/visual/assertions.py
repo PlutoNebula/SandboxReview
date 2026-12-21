@@ -18,6 +18,7 @@ sample.regions 为当前 DOM 中包含该随机值的区域，结合工具记录
 只点按钮、输入回显、用户指令中的答案、加载提示、打开无关面板、成功状态码都不能单独证明完成。
 实时结果须对照 actions 中的本次输入、截图和目标只读控件 output 或校验提示，精确值按原文逐位核实。
 读到明确的错误结果时判 not_met。输入即更新的任务无需额外点击或按键提交。
+http 中 submitted 来自本次实际提交，结合动作、响应、结果区域与截图核对；无关请求不算作证明。
 对照新增内容与交互前状态，历史旧结果不能作为本次证据。任务未完成、异常或相互矛盾时不得判通过。
 不要引用不存在的证据，不得改变预期。只给可公开的简短观察，禁止输出推理过程。
 返回 {"verdict":"met","visual":"两帧可见的具体变化","observation":"结果及缺口","refs":["dom","control"]}。
@@ -60,11 +61,24 @@ class Confirmation(StrictModel):
 ROUND_TRIP = """
 本次有三张图，顺序为操作前、中间帧、当前帧。middle 是中间帧观察。对照动作顺序逐段核验。
 若任务要求切换再恢复，须在中间帧确认功能发生改变，当前帧确认已恢复，逐段说明证据。
-若目标要求最终仍保持改变，恢复原状不能算完成。引用当前帧中恢复后的短原文。每个字段不得超过 140 字。"""
+若为连续提交，请从中间图及 middle.requests、middle.text 确认第一阶段结果，再检查当前图和新提交的回执。
+若目标要求最终仍保持改变，恢复原状不能算完成。引用最终帧能定位的短原文。每个字段不得超过 140 字。"""
 
 
 def intermediate_step(goal, steps):
-    """Detect an observed A→B→A transaction. It may be intentional or a rollback."""
+    """Keep a pre-edit milestone for successive submissions, or an A→B→A transition."""
+    if "http" in (goal.get("proof") or []):
+        # The frame attached to a fill shows the result *before* the next edit.
+        for i in range(len(steps) - 2, 0, -1):
+            change = steps[i]
+            if change["action"] not in {"fill", "select"} or change.get("status") != "passed":
+                continue
+            if not any(s["action"] in {"click", "press"} and s.get("status") == "passed"
+                       for s in steps[i+1:-1]):
+                continue
+            if any(r.get("main_frame") and r.get("trigger") in {"click", "press", "select"}
+                   and 200 <= r["status"] < 300 for s in steps[1:i+1] for r in s["page"].get("requests", [])):
+                return change
     if not goal.get("proof") or set(goal["proof"]) - {"dom", "control"}:
         return None
     start, end = steps[0]["page"], steps[-1]["page"]
@@ -183,6 +197,36 @@ def sample_proof(delivered, marker, initial, current, entered):
     return proof
 
 
+def relevant_http(steps, requests):
+    """Use only the last submitted interaction and its own response frame or a later sample."""
+    last = next((s for s in reversed(steps) if s["action"] in {"fill", "click", "select", "press"}
+                 and s.get("status") == "passed"), None)
+    bound = []
+    for r in requests:
+        kind = r.get("resource")
+        if "seq" not in r and kind in {"xhr", "fetch"}:
+            bound.append(r)  # legacy observations
+            continue
+        if "seq" not in r or not last or not r.get("main_frame") or not r.get("observed_frame"):
+            continue
+        if last.get("result_frame") != f"frame-{r['seq']:04d}.jpg":
+            continue
+        if r.get("trigger") != last["action"] or 300 <= r["status"] < 400:
+            continue
+        if kind == "document":
+            if (last["action"] not in {"click", "press", "select"}
+                    or r["path"] != steps[-1]["page"].get("path")):
+                continue
+            filled = next((s.get("value") for s in reversed(steps) if s["action"] == "fill"
+                           and s.get("status") == "passed"), None)
+            if filled and filled not in r.get("submitted", {}).values():
+                continue
+        elif kind not in {"xhr", "fetch"}:
+            continue
+        bound.append(r)
+    return bound
+
+
 def collect_proof(goal, steps, requests, calls, marker):
     initial, current = steps[0]["page"], steps[-1]["page"]
     baseline = initial if goal["interaction"] else {}
@@ -206,7 +250,7 @@ def collect_proof(goal, steps, requests, calls, marker):
     gone = [c for c in old if c not in now]
     if changed or gone:
         evidence["control"] = {"appeared": changed[:20], "disappeared": gone[:20]}
-    latest = {(r["method"], r["path"]): r for r in requests if r.get("resource") in ("xhr", "fetch")}
+    latest = {(r["method"], r["path"]): r for r in relevant_http(steps, requests)}
     if latest and all(200 <= r["status"] < 300 and r.get("success") is not False
                       and r.get("ok") is not False and not r.get("has_error") for r in latest.values()):
         evidence["http"] = list(latest.values())[-15:]
@@ -259,6 +303,8 @@ async def verify(model, goal, steps, requests, calls, marker, before, jpeg, *, m
     if middle:
         payload["middle"] = middle[0]
         actual["middle_frame"] = mid["frame"]
+        actual["milestone"] = {"frame": mid["frame"], "page": mid["page"].get("text", "")[:1400],
+                               "requests": mid["page"].get("requests", [])[-5:]}
     actual.update(proof=proof, missing_proof=missing, before_frame=steps[0]["frame"])
     for attempt in range(2):
         try:

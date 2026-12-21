@@ -108,6 +108,26 @@ class ImpactPolicy(StrictModel):
     max_callers: int = Field(default=80, ge=1, le=500, strict=True)
 
 
+class GoalRequest(StrictModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    id: Identifier
+    goal: str = Field(min_length=1, max_length=240)
+
+
+class ReadPage(StrictModel):
+    """Trusted read-only route and a visible marker, never supplied by a PR."""
+    path: str = Field(pattern=r"^/[a-zA-Z0-9_./-]*$", max_length=180)
+    parameters: list[Identifier] = Field(min_length=1, max_length=12)
+    selector: str = Field(min_length=1, max_length=100)
+    contains: str = Field(min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def validate_route(self):
+        if "//" in self.path or {".", ".."}.intersection(self.path.split("/")):
+            raise ValueError("Use a canonical, origin-relative page path.")
+        return self
+
+
 class Project(StrictModel):
     gate: GatePolicy = Field(default_factory=GatePolicy)
     impact: ImpactPolicy = Field(default_factory=ImpactPolicy)
@@ -127,6 +147,8 @@ class Project(StrictModel):
     services: list[Service] = Field(default_factory=list)
     browser_url: str
     suite: str | None = None
+    required_goals: list[GoalRequest] = Field(default_factory=list, max_length=10)
+    read_pages: list[ReadPage] = Field(default_factory=list, max_length=12)
     max_cases: int = Field(default=4, ge=1, le=10)
     max_steps: int = Field(default=12, ge=2, le=30)
     test_seconds: int = Field(default=240, ge=1, le=300)
@@ -138,6 +160,9 @@ class Project(StrictModel):
 
     @model_validator(mode="after")
     def validate_services(self):
+        for keys in ([g.id for g in self.required_goals], [p.path for p in self.read_pages]):
+            if len(set(keys)) != len(keys):
+                raise ValueError("Duplicate goal ID or read-only path")
         if not self.services:
             raise ValueError("Declare at least one service.")
         if len({service.id for service in self.services}) != len(self.services):

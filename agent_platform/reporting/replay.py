@@ -19,7 +19,7 @@ def _pick(row: dict, keys: str) -> dict:
 
 
 def _artifact(directory: Path, manifest: dict, name: str) -> bytes:
-    if name != "browser.json" and not re.fullmatch(r"frame-[0-9]+\.jpg", name):
+    if name != "browser.json" and not re.fullmatch(r"(?:frame-[0-9]+\.jpg|[a-z0-9_-]+\.png)", name):
         raise ValueError("Unexpected replay artifact")
     path = (directory / "artifacts" / name).resolve()
     if not path.is_relative_to(directory.resolve()):

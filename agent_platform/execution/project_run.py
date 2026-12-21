@@ -2,6 +2,7 @@ import asyncio
 import json
 import subprocess
 from contextlib import nullcontext
+from copy import deepcopy
 from datetime import timedelta
 from pathlib import Path
 
@@ -69,43 +70,54 @@ async def run_scripted(sandbox, configuration, suite, probe, output, processes, 
     await sandbox.files.write_file(f"{root}/probe.py", probe)
     await sandbox.files.write_file(f"{root}/suite.json", canonical({**suite, "browser_url": configuration.browser_url,
                                   "services": [service.ready for service in configuration.services]}))
-    await command(sandbox, processes, "playwright", ["python3", f"{root}/probe.py", f"{root}/suite.json", output],
+    await command(sandbox, processes, "routes" if suite.get("filename") else "playwright", ["python3", f"{root}/probe.py", f"{root}/suite.json", output],
                   root, configuration.test_seconds, env, failure="execution_error")
 
 
-def assemble_cases(evidence, directory, suite):
+def assemble_cases(evidence, directory, suite, *, fixed=False):
     names = {case["id"] for case in suite["cases"]}
-    path = directory / "artifacts" / "browser.json"
+    filename = suite.get("filename", "browser.json")
+    mode = "scripted" if fixed else evidence.get("mode", "scripted")
+    path = directory / "artifacts" / filename
     raw = {"cases": [], "environment": {}}
-    if evidence["artifacts"].get("browser.json", {}).get("status") == "saved":
+    if evidence["artifacts"].get(filename, {}).get("status") == "saved":
         try:
             raw = json.loads(path.read_bytes())
             ids = [case["id"] for case in raw["cases"]]
             if len(set(ids)) != len(ids) or not set(ids) <= names:
                 raise ValueError("Unexpected or duplicate browser case IDs.")
         except (OSError, ValueError, KeyError, TypeError) as error:
-            evidence["diagnostics"].append({"artifact": "browser.json", "error": sandbox_error(error)})
+            evidence["diagnostics"].append({"artifact": filename, "error": sandbox_error(error)})
             raw = {"cases": [], "environment": {}}
 
-    evidence["runtime"] = raw.get("environment", {})
+    evidence["route_runtime" if fixed else "runtime"] = raw.get("environment", {})
+    initial = raw.get("initial") or {}
+    if initial.get("frame"):
+        for request in initial.get("requests", []):
+            if request.get("main_frame") and request.get("resource") == "document" and request.get("status", 0) >= 400:
+                evidence["entry_error"] = {"frame": initial["frame"], "request": request}
     observed = {case["id"]: case for case in raw["cases"]}
     for specification in suite["cases"]:
         case_id = specification["id"]
         evidence_id = f"{evidence['side']}.{case_id}"
         case = observed.get(case_id, {"id": case_id, "title": specification["title"], "steps": [], "attachments": [],
                                       "diagnostics": [], "status": "incomplete"})
-        requested = case_id in {goal["id"] for goal in evidence.get("required_goals", [])}
+        case["kind"] = mode
+        requested = not fixed and case_id in {goal["id"] for goal in evidence.get("required_goals", [])}
         primary = specification.get("primary")
         case["required"] = requested or primary is not False
         case["origin"] = "user" if requested else "core" if primary else "optional" if primary is False else "unspecified"
         case["evidence_id"] = evidence_id
         case["input_sha256"] = digest(canonical({"case": specification, "seed": evidence["seed"],
                                                  "fixtures": evidence["fixtures_sha256"],
-                                                 "probe": evidence["probe_sha256"], "inputs": evidence["inputs_sha256"]}))
-        if evidence.get("mode") == "scripted":
+                                                 "probe": evidence["route_probe_sha256" if fixed else "probe_sha256"],
+                                                 "inputs": evidence["inputs_sha256"]}))
+        if mode == "scripted":
+            case["origin"] = "navigation" if specification.get("read_only") else "suite"
+            case["required"] = True
             case["planned_assertions"] = [s["id"] for s in specification["steps"]
                                           if s["action"] in {"text", "response"}]
-        if evidence.get("mode") == "visual" and evidence["side"] in {"base", "head"}:
+        if mode == "visual" and evidence["side"] in {"base", "head"}:
             # Compare only the decisive assertion, not rejected or superseded verification attempts.
             assertion = next((step for step in reversed(case["steps"]) if step.get("action") == "verify"
                               and step.get("status") == case["status"] and "expected" in step), None)
@@ -119,8 +131,9 @@ def assemble_cases(evidence, directory, suite):
             step["evidence_id"] = f"{evidence_id}.{step['id']}"
         evidence["cases"].append(case)
 
-    include_missing_goals(evidence)
-    normalize_status(evidence)
+    if not fixed:
+        include_missing_goals(evidence)
+        normalize_status(evidence)
 
 
 def include_missing_goals(evidence):
@@ -128,7 +141,8 @@ def include_missing_goals(evidence):
     for goal in evidence.get("required_goals", []):
         if goal["id"] not in planned:
             evidence["cases"].append({**goal, "title": goal["goal"], "status": "incomplete", "steps": [],
-                                      "required": True, "origin": "user", "attachments": [],
+                                      "required": True, "origin": "user", "kind": "visual", "attachments": [],
+                                      "error": "目标未规划、超出预算或执行中断",
                                       "evidence_id": f"{evidence['side']}.{goal['id']}"})
 
 
@@ -140,13 +154,16 @@ def normalize_status(evidence):
 
 
 async def run_side(profile: Profile, side: str, revision: str | None, directory: Path, *,
-                   visual=False, review=None, interactive=False, vision_client=None, required_goals=None, shared_plan=None):
+                   visual=False, review=None, interactive=False, vision_client=None, required_goals=None, shared_plan=None, routes=None):
     await recover(directory.parents[3])
     with SideContext(directory).active() as session:
-        return await _execute(profile, side, revision, session, visual, review, interactive, vision_client, required_goals, shared_plan)
+        return await _execute(profile, side, revision, session, visual, review, interactive, vision_client,
+                              required_goals, shared_plan, routes)
 
 
-async def _execute(profile, side, revision, session, visual, review, interactive, vision_client, required_goals, shared_plan):
+async def _execute(profile, side, revision, session, visual, review, interactive, vision_client, required_goals,
+                   shared_plan, routes):
+    fixed = {"cases": deepcopy(routes), "filename": "routes.json"} if routes else None
     config = profile.config
     directory = session.files
     directory.mkdir(parents=True)
@@ -172,6 +189,11 @@ async def _execute(profile, side, revision, session, visual, review, interactive
         env = await prepare(sandbox, config, fixtures, evidence)
         async with bridge(sandbox, config, evidence) if visual else nullcontext({}) as extra:
             await launch(sandbox, config.services, "/tmp/acceptance/source", {**env, **extra}, evidence)
+            if fixed:
+                try:
+                    await run_scripted(sandbox, config, fixed, PROBE.read_bytes(), output, evidence["processes"], env)
+                except (StageError, SandboxException, OSError, asyncio.TimeoutError) as exc:
+                    evidence["diagnostics"].append({"phase": "routes", "error": sandbox_error(exc)})
             if visual:
                 await run_visual(sandbox, config, suite, probe, output, evidence, directory, model, context)
             else:
@@ -180,6 +202,8 @@ async def _execute(profile, side, revision, session, visual, review, interactive
     write_json(path, evidence)
     try:
         probe = (DRIVER if visual else PROBE).read_bytes()
+        if fixed:
+            evidence.update(routes_sha256=digest(canonical(fixed)), route_probe_sha256=digest(PROBE.read_bytes()))
         if visual:
             evidence["static_status"] = (review or {}).get("status", "not_requested")
             model = vision_client if vision_client is not None else Vision.configured(interactive)
@@ -203,6 +227,8 @@ async def _execute(profile, side, revision, session, visual, review, interactive
         if visual:
             context = study(profile, archive, review)
             context["required_goals"] = required_goals or []
+            if fixed:
+                context["reserved_ids"] = [c["id"] for c in fixed["cases"]]
             if shared_plan is not None:
                 context["push_changes"] = {key: review.get("diff", {}).get(key, [])[:40]
                                            for key in ("changed_files", "referenced_files")}
@@ -235,6 +261,9 @@ async def _execute(profile, side, revision, session, visual, review, interactive
             if sandbox is not None:
                 if visual:
                     names = evidence.pop("traces", [])
+                    if fixed:
+                        names.append("routes.json")
+                        names.extend(c["id"] + ext for c in fixed["cases"] for ext in (".png", ".zip"))
                 else:
                     ids = [case["id"] for case in suite["cases"]]
                     names = ["browser.json", *(f"{key}.png" for key in ids), *(f"{key}.zip" for key in ids)]
@@ -247,6 +276,8 @@ async def _execute(profile, side, revision, session, visual, review, interactive
             if shared_plan is not None and not shared_plan and suite.get("cases"):
                 shared_plan.update(suite)
             if "probe_sha256" in evidence:
+                if fixed:
+                    assemble_cases(evidence, directory, fixed, fixed=True)
                 assemble_cases(evidence, directory, suite)
             else:
                 include_missing_goals(evidence)

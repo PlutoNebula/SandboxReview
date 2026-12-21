@@ -8,7 +8,7 @@ import sys
 import time
 from importlib.metadata import version
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlsplit
 
 from playwright.sync_api import Error, sync_playwright
 
@@ -128,6 +128,37 @@ class Browser:
     def allowed(self, url):
         return origin(url) in self.origins
 
+    def started(self, request):
+        if request.resource_type not in {"document", "xhr", "fetch"} or not self.allowed(request.url):
+            return
+        try:
+            if request.frame != self.page.main_frame:
+                return
+            previous = self.started_requests.get(request.redirected_from)
+            meta = {"trigger": self.trigger, "seq": self.seq, "main_frame": True}
+            if previous:
+                meta.update(previous)
+                meta["redirects"] = [*previous.get("redirects", []), previous["path"]][-8:]
+            parts = urlsplit(request.url)
+            meta["path"] = parts.path[:200]
+            meta["same_origin"] = origin(request.url) == origin(self.base)
+            if request.method == "GET":
+                meta["request_key"] = hashlib.sha256(request.url.encode()).hexdigest()
+            # Only expose values the controller actually typed, never hidden fields or a raw body.
+            pairs = parse_qsl(parts.query[:4096], max_num_fields=80)
+            if request.method == "POST" and "urlencoded" in request.headers.get("content-type", ""):
+                pairs += parse_qsl((request.post_data or "")[:8192], max_num_fields=100)
+            inputs = {k: v for k, v in pairs if v and v in self.entered and v not in self.secrets
+                      and re.fullmatch(r"[\w.-]{1,64}", k)
+                      and not re.search("pass|secret|cookie|token|(?:^|[_-])key$|api[_-]?key|auth|otp", k, re.I)}
+            if inputs:
+                meta["submitted"] = inputs
+            self.started_requests[request] = meta
+            if len(self.started_requests) > 100:
+                self.started_requests.pop(next(iter(self.started_requests)))
+        except (Error, ValueError, UnicodeError):
+            return
+
     def response(self, request):
         if not self.allowed(request.url) or request.resource_type not in {"document", "xhr", "fetch"}:
             return
@@ -135,7 +166,10 @@ class Browser:
             response = request.response()
             if response is None:
                 return
-            event = {"path": urlsplit(request.url).path[:200], "method": request.method, "status": response.status,
+            meta = self.started_requests.get(request)
+            if not meta:
+                return
+            event = {**meta, "method": request.method, "status": response.status,
                      "resource": request.resource_type}
             self.events.append(event)
             del self.events[:-40]
@@ -195,14 +229,16 @@ class Browser:
             self.context.tracing.start(screenshots=True, snapshots=True, sources=False)
         self.page = self.context.new_page()
         self.page.set_default_timeout(4000)
+        self.started_requests, self.entered = {}, set()
+        self.page.on("request", self.started)
         self.page.on("requestfinished", self.response)
         self.page.on("pageerror", lambda err: self.errors.append(str(err)[:200]) if len(self.errors) < 12 else None)
         self.page.on("console", lambda msg: self.errors.append(msg.text[:200])
                      if msg.type == "error" and len(self.errors) < 12 else None)
         self.page.on("popup", lambda page: page.close())
         response = self.page.goto(self.base, wait_until="domcontentloaded", timeout=12000)
-        if not response or not response.ok:
-            raise RuntimeError("Application navigation failed")
+        if not response:
+            raise RuntimeError("Application navigation produced no response")
 
     def finish(self, trace):
         result = {}
@@ -237,6 +273,7 @@ class Browser:
             case "escape":
                 self.page.keyboard.press("Escape")
             case "fill":
+                self.entered.add(request["value"])
                 target.fill(request["value"])
             case "otp":
                 if self.tracing:
@@ -287,7 +324,10 @@ class Browser:
         masks = [fields.nth(i) for i, kind in enumerate(protected) if kind]
         for secret in self.secrets:
             masks.append(page.get_by_text(secret, exact=False))
-        jpeg = page.screenshot(type="jpeg", quality=68, mask=masks, mask_color="#475569", timeout=4000)
+        try:
+            jpeg = page.screenshot(type="jpeg", quality=68, mask=masks, mask_color="#475569", timeout=4000)
+        except Error:
+            return {"capture_error": "screenshot_failed", "requests": state["requests"]}
         if self.secrets:
             def hide(value):
                 if isinstance(value, str):
@@ -307,6 +347,7 @@ class Browser:
         if request["action"] == "finish":
             return self.finish(request.get("trace"))
         error = None
+        self.trigger, self.seq = request["action"], request["seq"]
         try:
             self.act(request)
         except (Error, ValueError, AttributeError) as exc:
@@ -344,7 +385,7 @@ def main(directory, output):
             try:
                 reply = session.turn(request)
             except (Error, RuntimeError, ValueError, OSError, AttributeError, KeyError, TypeError) as exc:
-                reply = {"fatal": type(exc).__name__}
+                reply = {"fatal": type(exc).__name__, "requests": list(session.events)}
             staged = directory / "response.tmp"
             staged.write_text(json.dumps({"seq": current, **reply}), encoding="utf-8")
             staged.replace(directory / "response.json")

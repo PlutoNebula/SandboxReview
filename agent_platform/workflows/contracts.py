@@ -7,14 +7,8 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent_platform.llm.client import MODEL
 from agent_platform.integrations.pull_context import PullContext
-from agent_platform.projects.config import Commit, Identifier
+from agent_platform.projects.config import Commit, GoalRequest
 from agent_platform.static.grouping import ScanOptions
-
-
-class GoalRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
-    id: Identifier
-    goal: str = Field(min_length=1, max_length=240)
 
 
 class Task(BaseModel):
@@ -60,7 +54,7 @@ class Task(BaseModel):
             raise ValueError("预览适用于静态审查和 push 的变更范围。")
         if self.scripted and self.mode != "dynamic":
             raise ValueError("固定浏览器用例选项仅适用于单版本动态审查。")
-        if self.required_goals and (self.mode not in ("combined", "dynamic") or self.scripted):
+        if self.required_goals and (self.mode not in ("combined", "dynamic", "push") or self.scripted):
             raise ValueError("必测目标需要 AI 浏览器验收。")
         if len({goal.id for goal in self.required_goals}) != len(self.required_goals):
             raise ValueError("必测目标 ID 重复。")

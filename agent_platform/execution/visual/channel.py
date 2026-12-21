@@ -81,7 +81,10 @@ class Channel:
             await asyncio.sleep(.16)
             reply = await self.read_reply()
             if reply["seq"] == self.seq:
-                if reply.get("fatal"):
+                if reply.get("fatal") or reply.get("capture_error"):
+                    self.evidence.setdefault("diagnostics", []).append({
+                        "phase": "frame", "seq": self.seq, "error": reply.get("capture_error") or reply["fatal"],
+                        "requests": sanitize(reply.get("requests", []))})
                     raise StageError("execution_error", "浏览器无法取得有效页面或截图。")
                 return reply
             if i % 10 == 9:
@@ -100,6 +103,8 @@ class Channel:
         (self.directory / name).write_bytes(jpeg)
         self.record(name, jpeg)
         state = sanitize(reply["state"])
+        for event in state.get("requests", []):
+            event["observed_frame"] = name
         return {**state, "frame": name}, jpeg
 
     async def close(self):

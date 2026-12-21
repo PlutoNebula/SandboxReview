@@ -55,6 +55,13 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
                 "action": "observe"}
         steps.append(step)
         channel.persist()
+        failed_document = next((r for r in reversed(state["requests"]) if r.get("resource") == "document"
+                                and r.get("main_frame") and r.get("status", 0) >= 400), None)
+        if failed_document and not goal.get("responses"):
+            step.update(status="incomplete", error=f"HTTP {failed_document['status']} · 无法核验页面",
+                        navigation=failed_document)
+            last_failure = None
+            break
         facts = {"case": goal, "state": state, "history": history[-8:], "requests": requests[-30:],
                  "remaining": budget - turn + 1, "interaction_observed": interacted}
         if live:
@@ -106,8 +113,11 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
                     else:
                         verification_attempts += 1
                         last_failure = step
-                        step["error"] = ("交叉证据不足，尚不能确认完成。" if step["status"] == "incomplete"
-                                         else "当前结果未满足原定条件。")
+                        verdict = step.get("actual", {})
+                        missing = verdict.get("missing_proof", [])
+                        reason = (verdict.get("confirmation") or verdict.get("judge") or {}).get("observation", "")
+                        step["error"] = ("缺少 " + "、".join(missing) + " 证据。" if missing else "") + (
+                            reason[:220] or "当前结果未满足原定条件。")
                 command = {"action": "wait"}
             elif action in {"otp", "confirm"}:
                 consultations += 1

@@ -2,9 +2,9 @@
 
 **从 Git Diff 找出受影响的调用方，再用两个独立的 OpenSandbox 验证用户能看到的变化。**
 
-SandboxReview 是一个在本机运行的代码审查与 Web 回归测试工具。它按调用关系组织增量审查，用 Playwright 在 Base 和 Head 上执行固定用例或 AI 规划的场景，按断言比较结果。CLI、FastAPI、报告和 GitHub Check 共用同一份合并判定。
+SandboxReview 是一个在本机运行的代码审查与 Web 回归测试工具。它按调用关系组织增量审查，用 Playwright 在 Base 和 Head 上执行固定用例与 AI 规划的浏览器操作。两类用例可以在一次推送检查中运行，共用一份必测清单。CLI、FastAPI、报告和 GitHub Check 使用同一份合并判定。
 
-[快速开始](#快速开始) · [双版本验收](#双版本验收) · [PR 需求复核](#pr-需求复核) · [实时页面取证](#实时页面取证) · [合并门禁](#合并门禁) · [工作流图](docs/workflow.md) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
+[快速开始](#快速开始) · [双版本验收](#双版本验收) · [PR 需求复核](#pr-需求复核) · [联合验收和只读导航](#联合验收和只读导航) · [实时页面取证](#实时页面取证) · [合并门禁](#合并门禁) · [工作流图](docs/workflow.md) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
 
 ## 一行删除会影响哪些页面
 
@@ -82,9 +82,45 @@ uv run --locked compare_projects.py push-check portal $pr.base_sha $pr.head_sha 
 
 打开 `review.html` 的「增量静态审查」查看受影响的调用点和复核理由。`static.json` 保留全部原始意见，`reconciliation` 记录哪些变化符合需求、哪些行为保持原状、哪些仍待核实。自动归类需要可追溯的源码和双版本证据。高风险意见、安全类意见和证据不足的意见留给人工复核。已确认的动态回归仍会阻断合并。
 
+### 联合验收和只读导航
+
+例如，商品列表的下拉框只提供有效排序选项，而 PR 要求验证无效排序参数。可以让 AI 提出查询参数，由平台校验后访问对应页面，同时让视觉模型在浏览器中搜索商品并核对价格。
+
+将以下字段合并到平台侧的 `projects/<id>/project.json`。示例假设已有本地固定套件 `tests/routes.json`。没有固定套件时可省略 `suite`。
+
+~~~json
+{
+  "suite": "tests/routes.json",
+  "required_goals": [
+    {"id": "lookup", "goal": "搜索商品，确认返回的商品名称和价格"}
+  ],
+  "read_pages": [
+    {"path": "/products/", "parameters": ["q", "order"], "selector": "h1", "contains": "商品"}
+  ]
+}
+~~~
+
+沿用上文的两个 SHA，也可以用 `--goal` 临时追加必测目标。该参数可重复传入，每个目标应使用独立 ID。
+
+~~~powershell
+uv run --locked compare_projects.py push-check portal $before $after --goal "retry=搜索不存在的商品，确认空结果后可以重新搜索"
+~~~
+
+| 配置 | `push-check` 的行为 |
+| --- | --- |
+| 只有 `suite` | 在两侧运行同一套固定用例 |
+| `required_goals` 或 `--goal` | 将指定目标纳入 AI 视觉验收，同时保留已配置的固定用例。漏测或超出预算的必测项会形成覆盖缺口 |
+| `read_pages` | 根据 PR 与代码差异提出只读导航，校验后与已有用例合并。报告的 `targets.visits` 记录提议及处理结果 |
+
+只读导航仅允许访问与 `browser_url` 同源、已声明路径和查询字段的页面。此模式禁用页面脚本，拒绝重定向和写请求。请只声明确定无副作用、有服务端渲染标记的查询页面。需要运行 JavaScript 或提交表单的流程可由视觉用例完成。
+
+在双版本 `review.html` 的「HTTP 响应与截图」中选择场景，可查看两侧请求、截图、断言和未执行原因。收到 HTTP 错误时，平台仍会尝试截图并记录响应。截图采集失败会单独记录。
+
 ### 实时页面取证
 
-没有固定用例时，视觉模型会区分需要提交的表单和输入即更新的计算、转换、预览或校验页面。实时用例标记为 `live_update`。
+**提交表单。** 平台把提交动作和结果帧关联起来，核对主文档请求（`document`）、异步请求（`fetch`、`xhr`）及页面变化。连续提交时，核验器还可读取下一次编辑前的中间帧。例如先查到零条结果再重新搜索，报告可同时展示空结果提示和第二次查询的商品。HTTP 200 本身不能证明业务完成。
+
+**输入即更新。** 对计算、转换和即时校验页面，视觉模型可将用例标记为 `live_update`。
 
 1. 在当前用例中实际填入数据，读取截图、可见文字和只读控件的 `output`，核对独立结果区或校验提示。输入框回显本身不能证明功能通过。
 2. 如果可见文字和只读结果都没有变化，等待 **2.5 秒**后再采集一次。期间不重复输入或提交，也不消耗额外的模型决策次数。
@@ -110,9 +146,12 @@ uv run --locked compare_projects.py push-check portal $pr.base_sha $pr.head_sha 
 | 观察结果 | 合并判定 | CLI 退出码 | GitHub Check |
 | --- | --- | --- | --- |
 | 全部通过或原有失败已恢复 | 允许 | `0` | `success` |
+| 同一输入下，已确认的 Base 页面 HTTP 错误阻止后续页面断言，Head 全部必测通过且无其他阻断 | 警告 | `0` | `neutral` |
 | 仅有未恶化的历史错误、选测缺口或待核实的 AI 意见 | 警告 | `0` | `neutral` |
 | 同一断言从通过变为失败，或两侧均失败但业务实值变化 | 阻断 | `1` | `failure` |
 | 仅因必测项未完成、输入不可比或必要证据不足而阻断 | 阻断 | `2` | `failure` |
+
+**如何读懂基线警告。** 例如 Base 返回 500 并保存错误页截图，Head 返回 200 且页面断言通过。此时缺失的业务对照仍为 `inconclusive`，门禁用 `baseline_http_gap` 说明放行原因。超时、断连、缺少错误截图、输入不一致和 Head 漏测不适用这条例外。
 
 新增回归始终优先阻断。可在 `projects/<项目ID>/project.json` 中分别调整必测缺口、历史失败和追踪上限。以下字段可合并到现有配置。
 
@@ -125,7 +164,7 @@ uv run --locked compare_projects.py push-check portal $pr.base_sha $pr.head_sha 
 
 `report.json` 中的 `execution_status` 记录执行是否完整，`gate` 保存判定、原因和生效策略。要让 GitHub 强制执行门禁，请将 `OpenSandbox Web Regression` 配置为目标分支的必需检查。详见[门禁规则和证据字段](docs/regression-gate.md)。
 
-终端会打印 `report.json` 路径。同目录下的 `summary.md` 给出逐项比较，`base/artifacts/` 和 `head/artifacts/` 保存两侧的截图和已采集的 Playwright Trace。视觉双版本任务还会生成 `review.html`。选择场景后可跳到两侧各自的最终断言，或从第一步并排回放。两侧动作序号只用于浏览。
+终端会打印 `report.json` 路径。同目录下的 `summary.md` 给出逐项比较，`base/artifacts/` 和 `head/artifacts/` 保存两侧的截图和已采集的 Playwright Trace。打开 `review.html` 可并排查看固定导航与视觉操作，点击截图放大，或跳到两侧各自的最终断言。两侧动作序号只用于浏览。
 
 ## 让 AI 检查一个项目
 
@@ -151,7 +190,7 @@ flowchart LR
     B --> C["增量审查"]
     C --> D["双版本证据与受影响的调用方"]
     B --> E["Base 与 Head 独立沙箱"]
-    D -.->|无固定用例时辅助规划| E
+    D -.->|规划必测目标与只读导航| E
     D --> F["统一门禁判定"]
     E --> G["按用例、输入和断言对照"]
     G --> F
@@ -159,7 +198,7 @@ flowchart LR
 ~~~
 
 - **静态范围**按修改行、依赖和反向调用关系分组。共享依赖的文件进入同一队列，独立队列可并发执行。
-- **动态验收**依次启动 Base 和 Head 两个独立沙箱。已有固定用例时，静态审查和浏览器任务可以并发启动。视觉模式先读取静态结果，再根据项目说明和首页生成计划。两侧共用目标和断言，各自根据实时页面操作。
+- **动态验收**依次启动 Base 和 Head 两个独立沙箱。仅运行固定用例时，静态审查和浏览器任务可以并发启动。联合验收先读取静态结果，每侧在同一沙箱中运行固定导航和视觉场景。两侧共用目标和断言，各自根据实时页面操作。
 - **结果判定**时，固定用例逐断言比较，视觉用例由 AI 同时核对两侧输入、结果和截图。有需求资料时，平台还会用双版本证据复核静态意见。程序校验引用与证据，再按项目策略计算门禁。
 
 使用 `push-check` 可在本地重放一段提交范围。启用 [GitHub Webhook](docs/git.md#通过-github-自动触发) 后，平台读取推送前后的 SHA，按投递 ID 去重。CLI 可以独立运行。需要排队、取消、重试和网页对照时，启动本地 FastAPI。

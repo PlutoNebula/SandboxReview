@@ -9,6 +9,7 @@ from agent_platform.workflows.acceptance import acceptance
 from agent_platform.workflows.combined import resolve_scan_target, run_full_check
 from agent_platform.workflows.contracts import OperationResult, Task
 from agent_platform.workflows.push import check_push
+from agent_platform.workflows.targets import goals_for
 
 
 def resolve_task(workspace: Path, task: Task):
@@ -41,7 +42,8 @@ async def dispatch(workspace: Path, task: Task, *, run_id=None, attempt=1, repor
         return OperationResult(data.get("status", "preview"), {"json": path}, data=data, code=int(not ok))
 
     options = dict(run_id=run_id, attempt=attempt, interactive=not task.headless,
-                   required_goals=[goal.model_dump() for goal in task.required_goals])
+                   required_goals=goals_for(profile.config, task.required_goals)
+                   if task.mode in {"combined", "dynamic"} and not task.scripted else [])
     if task.mode == "combined":
         if on_side:
             options["on_side"] = on_side

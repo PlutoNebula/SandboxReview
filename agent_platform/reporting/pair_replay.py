@@ -20,9 +20,10 @@ def side_view(directory, label, report):
     records = evidence["artifacts"]
     frames = {}
     for name, record in records.items():
-        if name.endswith(".jpg") and record.get("status") == "saved":
-            jpg = _artifact(root, records, name)
-            frames[name] = "data:image/jpeg;base64," + base64.b64encode(jpg).decode("ascii")
+        if name.endswith((".jpg", ".png")) and record.get("status") == "saved":
+            image = _artifact(root, records, name)
+            mime = "png" if name.endswith(".png") else "jpeg"
+            frames[name] = f"data:image/{mime};base64," + base64.b64encode(image).decode("ascii")
     steps = []
     for case in evidence["cases"]:
         for item in case["steps"]:
@@ -38,11 +39,21 @@ def side_view(directory, label, report):
                         if c.get("populated") is not None or c.get("readonly")]
             if controls:
                 entry["signals"]["fields"] = controls
+            if case.get("kind") == "scripted":
+                entry["signals"] = {"steps": [_pick(s, "id action target expected actual status error navigation")
+                                               for s in case["steps"]], "not_run": case.get("not_run", [])}
+                entry["note"] = " · ".join(f"{s['action']} {s.get('actual', s.get('error', ''))}"
+                                            for s in case["steps"])[:600]
             actual = item.get("actual")
             if isinstance(actual, dict):
-                entry["result"] = _pick(actual, "initial_judge judge confirmation missing missing_proof responses proof")
+                entry["result"] = _pick(actual, "initial_judge judge confirmation missing missing_proof responses proof milestone")
             steps.append(entry)
     referenced = {step["frame"] for step in steps}
+    if evidence.get("entry_error") and evidence["entry_error"]["frame"] not in referenced:
+        detail = evidence["entry_error"]
+        steps.append({"case": "", "title": "入口响应", "id": "entry", "frame": detail["frame"],
+                      "action": "open", "note": f"HTTP {detail['request']['status']}", "signals": detail})
+        referenced.add(detail["frame"])
     for name in frames.keys() - referenced:
         steps.append({"case": "", "title": "页面观察", "id": name, "frame": name, "action": "observe"})
     steps.sort(key=lambda step: step["frame"])
@@ -56,13 +67,17 @@ def side_view(directory, label, report):
 
 def write_pair_replay(directory, report, *, reference=None, name="review.html"):
     data = _pick(report, "project name run_id requested gate execution_status counts stages")
+    data["visits"] = report.get("targets", {}).get("visits", [])
     data["cases"] = []
     for row in report["results"]:
-        item = _pick(row, "id title status")
+        item = _pick(row, "id title status baseline_warning")
         item["semantic"] = _pick(row.get("semantic", {}), "inputs observation reason model")
         for side in ("base", "head"):
             case = row.get(side) or {}
-            item[side] = _pick(case, "status required comparison_step")
+            item[side] = _pick(case, "status required comparison_step kind error")
+            nav = next((s["navigation"] for s in case.get("steps", []) if s.get("navigation")), None)
+            if nav:
+                item[side]["navigation"] = nav
             if case.get("comparison_step") and case["status"] == "passed":
                 item[side]["retries"] = [s["id"] for s in case["steps"] if s["status"] not in ("running", "passed")]
         data["cases"].append(item)

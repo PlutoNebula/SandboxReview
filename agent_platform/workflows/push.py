@@ -14,6 +14,7 @@ from agent_platform.reporting.storage import write_json
 from agent_platform.static.git_range import scan_range
 from agent_platform.workflows.acceptance import acceptance
 from agent_platform.workflows.contracts import OperationResult
+from agent_platform.workflows.targets import goals_for, prepare_targets
 
 
 async def review_range(workspace, profile, task, event=None):
@@ -53,15 +54,18 @@ async def check_push(workspace, profile, task, *, run_id, attempt, report_dir, o
     uid = run_id or uuid4().hex
     root = report_dir or workspace / "reports"
     folder = inside(root.resolve(), f"{profile.config.id}/{uid}/{attempt}")
-    visual = profile.suite is None
+    goals = goals_for(profile.config, task.required_goals)
+    visual = profile.suite is None or bool(goals or profile.config.read_pages)
     scan = asyncio.create_task(review_range(workspace, profile, task, event))
     try:
         # Fixed suites can start immediately. AI planning needs the incremental findings first.
         if visual or task.diff_file:
             await scan
+        targets = await prepare_targets(profile, scan.result(), goals) if visual else None
         path, report = await acceptance(
             workspace, profile, base=task.base_sha, head=task.head_sha, run_id=uid, attempt=attempt,
             use_ai=task.summary_ai, visual=visual, archive_root=root, on_side=on_side, push_scan=scan,
+            targets=targets, required_goals=targets["goals"] if targets else None,
         )
     finally:
         if not scan.done():

@@ -21,7 +21,7 @@ from agent_platform.reporting.reconciliation import reconcile
 
 def side_brief(result, label):
     brief = {key: result[key] for key in ("status", "commit", "sandbox_id", "sandbox_destroyed", "artifacts")}
-    for field in ("browser_model", "mode", "plan", "static_status"):
+    for field in ("browser_model", "mode", "plan", "static_status", "entry_error", "diagnostics"):
         if field in result:
             brief[field] = result[field]
     brief.update(evidence=f"{label}/evidence.json", error=result.get("error"),
@@ -31,7 +31,7 @@ def side_brief(result, label):
 
 async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None, run_id=None, attempt=1,
                      use_ai=True, on_side=None, git_provider=None, archive_root=None, review=None, interactive=False,
-                     vision_client=None, visual=None, required_goals=None, push_scan=None, visual_plan=None):
+                     vision_client=None, visual=None, required_goals=None, push_scan=None, visual_plan=None, targets=None):
     """An explicit single-version reviewer can drive the browser independently of DeepSeek summaries."""
     if vision_client is not None and (base is not None or head is not None):
         raise ValueError("A live reviewer is only supported for single-version acceptance.")
@@ -56,6 +56,10 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
               "started_at": datetime.now(timezone.utc).isoformat(), "sides": {}}
     if base:
         report["policy"] = {"gate": profile.config.gate.model_dump(), "impact": profile.config.impact.model_dump()}
+    if targets:
+        report["targets"] = targets
+        if {c["id"] for c in targets["cases"]} & {g["id"] for g in targets["goals"]}:
+            raise ValueError("必测目标与固定用例不能使用相同 ID。")
     write_json(path, report)
     sides = {}
     shared_plan = None
@@ -80,7 +84,7 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
             try:
                 result = await run_side(profile, label, commit, directory / label,
                                         visual=(visual if visual is not None else use_ai or vision_client is not None) and (label == "single" or shared_plan is not None),
-                                        shared_plan=shared_plan,
+                                        shared_plan=shared_plan, routes=targets["cases"] if targets else None,
                                         required_goals=required_goals,
                                         review=review, interactive=interactive, vision_client=vision_client)
             except asyncio.CancelledError:
@@ -99,7 +103,13 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
         if on_side:
             await on_side(label, report["sides"][label])
     if base and visual:
-        results = await visual_comparisons(sides, directory)
+        def subset(scripted):
+            return {label: {**side, "cases": [c for c in side["cases"] if
+                                             (c.get("kind") == "scripted") == scripted]}
+                    for label, side in sides.items()}
+
+        results = await visual_comparisons(subset(False), directory)
+        results.extend(comparisons(subset(True)))
     else:
         results = comparisons(sides)
     status, counts = final_status(sides, results)
@@ -131,7 +141,7 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
     write_json(path, report)
     report["summary_mode"] = await render(report, directory, use_ai=use_ai)
     report["markdown"] = "summary.md"
-    if base and visual:
+    if base and (visual or any(s.get("artifacts") for s in sides.values())):
         try:
             replay = await asyncio.to_thread(write_pair_replay, directory, report)
             report["replay"] = replay.name
