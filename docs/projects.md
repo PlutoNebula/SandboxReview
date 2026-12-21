@@ -73,7 +73,8 @@ uv run --locked file_agent.py check portal --mode combined --headless --goal "ho
 - 静态审查使用 `DEEPSEEK_API_KEY` 或 `uv run --locked file_agent.py set-deepseek-key` 保存的凭据。沙箱使用 `OPEN_SANDBOX_API_KEY` 或本机 OpenSandbox 配置。两类模型服务可以独立运行。
 - 命令行 `app-check` 与 `full-check` 先读取本次静态审查结果，再启动动态验收。仅注册一个项目时可以省略项目名。注册多个项目时，可为其中一个设置 `default: true`。可以传项目 ID、配置路径、已注册的仓库目录或说明文件路径。HTTP 的 `full_check` 运行两阶段，`app_check`、CLI 的 `--dynamic-only` 和 `compare_projects.py run` 只运行动态验收。后台任务不会读取终端。需要交互时保留 `needs_input` 证据。
 - 静态审查按工作树选取代码分块提交给 DeepSeek。运行 `scan projects/portal/repository --preview` 可预览范围。静态阶段失败时，视觉模型可使用已完成的发现、项目说明和页面继续，汇总标明缺口。视觉模型不可用时不会把固定脚本结果充作视觉验收。
-- 视觉模型会收到项目说明、最多 12 条功能相关静态发现、浏览器截图、当前页面文字、控件、部分请求路径与状态和错误摘要。汇总模型会收到选取的文字证据。只使用合成数据。输入框截图有遮罩，页面其他位置或图片中仍可能显示敏感信息。不要使用真实账号、生产数据或生产凭据。
+- 视觉模型会收到项目说明、最多 12 条功能相关静态发现、浏览器截图、当前页面文字、控件、部分请求路径与状态和错误摘要。汇总模型会收到选取的文字证据。普通输入和只读结果随截图发送并保存在回放中。仅对识别到的密码、验证码、密钥等敏感字段定向遮挡，无法保证识别全部敏感内容。只使用合成数据，不要使用真实账号、生产数据或生产凭据。
+- 输入即更新的用例由规划器标记为 `live_update`。本轮必须实际填写，随后核对独立结果区或校验提示。若页面可见正文与只读结果都未改变，自动等待 2.5 秒再取证一次，保留前后两帧，不重放输入或占用额外模型决策次数。显式提交的用例继续使用 `fresh_input` 检查提交动作。
 
 可重复指定 `--goal "ID=目标"`，ID 需唯一。`check` 与后台任务采用无头模式。旧命令 `app-check`、`full-check` 在交互式终端中可询问用户，加 `--headless` 可禁用询问。`--no-summary-ai` 只停用文字摘要。要完全避免模型调用，可用固定用例命令 `compare_projects.py run portal --no-ai`。
 

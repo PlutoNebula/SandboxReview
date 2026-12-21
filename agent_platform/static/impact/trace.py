@@ -151,6 +151,12 @@ def analyze(workspace, root, entries, trees, comparison, skipped):
             build(db)
 
     changes, affected, stops = trace(entries, graphs, renames, policy)
+    for side, graph in graphs.items():
+        changed = {(change[side], change["symbol"]) for change in changes}
+        for target, symbol, path, line in graph.uncertain:
+            if (target, symbol) in changed:
+                graph.gaps.append({"reason": "ambiguous_instance", "path": path, "line": line,
+                                   "side": side, "target": target, "symbol": symbol})
     shadowed = {path: data["shadowed"] for path, data in graphs["head"].parsed.items()
                 if path in entries and data.get("shadowed")}
     return {"template_locals": shadowed, "policy": policy.model_dump(), "cache": stats, "changes": changes, "callers": affected,

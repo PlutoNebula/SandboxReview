@@ -16,6 +16,8 @@ sample.marker 是控制端在隔离测试页面真实生成的 H1 原文，sampl
 sample.regions 为当前 DOM 中包含该随机值的区域，结合工具记录、回复和截图核实该值是否出现在目标结果位置。
 若画面裁切须核对区域原文。工具回执不能替代回复，回复也不能替代回执。
 只点按钮、输入回显、用户指令中的答案、加载提示、打开无关面板、成功状态码都不能单独证明完成。
+实时结果须对照 actions 中的本次输入、截图和目标只读控件 output 或校验提示，精确值按原文逐位核实。
+读到明确的错误结果时判 not_met。输入即更新的任务无需额外点击或按键提交。
 对照新增内容与交互前状态，历史旧结果不能作为本次证据。任务未完成、异常或相互矛盾时不得判通过。
 不要引用不存在的证据，不得改变预期。只给可公开的简短观察，禁止输出推理过程。
 返回 {"verdict":"met","visual":"两帧可见的具体变化","observation":"结果及缺口","refs":["dom","control"]}。
@@ -32,6 +34,7 @@ class Judgment(StrictModel):
 
 CONFIRM = RULES + """
 独立检查这条用例的每个成功条件。第一张为操作前，第二张为当前截图。只承认可由所给证据看到的结果。
+只读控件的 output 可用作引文，按对应控件的 region 定位，结合输入与截图核验，不能引用可编辑输入回显。
 若 evidence.sample 存在，marker 是隔离测试页面 H1 原文，regions 列出了该值在当前 DOM 的候选位置。
 独立确认结果区域与回复语义。确认满足时 quote 只摘录原始随机值，不含符号前缀或空格，region_id 取真实的回复区域。
 把 outcome 要求的结果位置与真正显示结果的位置分开比较。在另一个面板、通知、输入回显、聊天消息中
@@ -127,6 +130,8 @@ def located(result, page):
         area = result.get("region_id")
         candidates = [r["text"] for r in page["regions"] if r["id"] == area]
         candidates.extend(c.get("label") or "" for c in page["controls"] if area and c.get("region") == area)
+        candidates.extend(c["output"] for c in page["controls"]
+                          if area and c.get("region") == area and c.get("output"))
     return bool(quote) and any(quote in normalized(t) for t in candidates)
 
 
@@ -148,7 +153,8 @@ def evaluate(goal, state, requests):
 
 
 def attributes(page):
-    fields = ("tag", "role", "label", "disabled", "checked", "pressed", "selected", "expanded", "state")
+    fields = ("tag", "role", "label", "disabled", "checked", "pressed", "selected", "expanded", "state",
+              "readonly", "output")
     return [{k: row[k] for k in fields if row.get(k) is not None} for row in page.get("controls", [])]
 
 
@@ -186,6 +192,13 @@ def collect_proof(goal, steps, requests, calls, marker):
     removed = [t for t in baseline.get("texts", []) if t not in current["texts"]]
     if new or removed:
         evidence["dom"] = {"added": new[-20:], "removed": removed[:10]}
+    # Keep the result's location, even when two fields display the same text.
+    def outputs(page):
+        return [{"label": c["label"], "region": c.get("region"), "value": c["output"]}
+                for c in page.get("controls", []) if c.get("output") is not None]
+    previous, results = outputs(baseline), outputs(current)
+    if results != previous:
+        evidence.setdefault("dom", {})["outputs"] = {"before": previous[:20], "after": results[:20]}
     if current.get("theme") and current.get("theme") != baseline.get("theme"):
         evidence.setdefault("dom", {})["theme"] = [baseline.get("theme"), current["theme"]]
     old, now = attributes(baseline), attributes(current)

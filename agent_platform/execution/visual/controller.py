@@ -11,11 +11,13 @@ from agent_platform.execution.visual.assertions import evaluate, intermediate_st
 from agent_platform.execution.visual.channel import Channel
 from agent_platform.execution.visual.interaction import consult
 from agent_platform.execution.visual.planning import DECIDE, RECOVER, Decision, make_plan
-from agent_platform.execution.visual.recovery import Exploration
+from agent_platform.execution.visual.recovery import Exploration, needs_resample
 from agent_platform.llm.vision import clean
 from agent_platform.reporting.storage import write_json
 
 __all__ = ["evaluate", "run_case", "run_visual"]
+
+RESAMPLE_SECONDS = 2.5
 
 
 async def decide(model, facts, jpeg):
@@ -44,6 +46,7 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
     errors = 0
     last_failure = None
     consultations = 0
+    live = goal.get("live_update", False)
     exploration = Exploration({"reason": previous_gap} if previous_gap else {})
     for turn in range(1, budget + 1):
         requests.extend(state["requests"])
@@ -54,7 +57,9 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
         channel.persist()
         facts = {"case": goal, "state": state, "history": history[-8:], "requests": requests[-30:],
                  "remaining": budget - turn + 1, "interaction_observed": interacted}
-        if fresh_input:
+        if live:
+            facts.update(filled_this_case=exploration.filled, fresh_input_required=False)
+        elif fresh_input:
             facts.update(fresh_input_required=not exploration.submitted, filled_this_case=exploration.filled)
         if exploration.issue:
             step["recovery"] = facts["recovery"] = exploration.context(state)
@@ -82,7 +87,10 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
                 step.update(status="incomplete", error=step["note"])
                 command = {"action": "snapshot"}
             elif action == "verify":
-                if fresh_input and not exploration.submitted:
+                if live and not exploration.filled:
+                    step.update(status="rejected", error="需要在本用例填入新数据，不能核验初始结果。")
+                    errors += 1
+                elif not live and fresh_input and not exploration.submitted:
                     step.update(status="rejected", error="未观察到本用例新填入并提交的数据，已有记录不能证明目标。")
                     errors += 1
                 elif goal["interaction"] and not interacted:
@@ -142,8 +150,26 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
             if not interacted:
                 requests.clear()
             interacted = True
+        if needs_resample(goal, step, state):
+            # Keep the first observation and its events. Never repeat the original input.
+            wait = {"id": f"resample-{turn}", "action": "observe", "frame": state["frame"], "page": state,
+                    "status": "running", "delay_ms": int(RESAMPLE_SECONDS * 1000),
+                    "note": f"输入后未观察到结果变化，等待 {RESAMPLE_SECONDS:g} 秒后重新取证。"}
+            steps.append(wait)
+            case["attachments"].append(state["frame"])
+            requests.extend(state["requests"])
+            channel.persist()
+            print(f"[vision] {case['id']} {state['frame']} · {wait['note']}", flush=True)
+            await asyncio.sleep(RESAMPLE_SECONDS)
+            state, jpeg = await channel.observe({"action": "snapshot"})
+            wait.update(result_frame=state["frame"], status="passed")
+            if state.get("error"):
+                wait.update(status="execution_error", error=state["error"])
+                errors += 1
+            step["resampled"] = wait["note"]
         exploration.observe(step, step["page"], state)
-        history.append({k: step[k] for k in ("action", "control", "target", "value", "status", "error", "answer", "note") if k in step})
+        history.append({k: step[k] for k in ("action", "control", "target", "value", "status", "error",
+                                            "answer", "note", "resampled") if k in step})
         if turn == budget:
             case["attachments"].append(state["frame"])
             steps.append({"id": "final", "frame": state["frame"], "page": state, "action": "observe",

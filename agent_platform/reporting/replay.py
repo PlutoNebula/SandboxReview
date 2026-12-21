@@ -51,6 +51,8 @@ def replay_payload(directory: Path, combined: dict, review: dict, notes: dict) -
         if name != page["frame"] or name in pages:
             raise ValueError("Ambiguous page frame")
         pages[name] = _pick(page, "path text requests sockets console_errors error language theme viewport regions")
+        pages[name]["outputs"] = [_pick(c, "label output region") for c in page.get("controls", [])
+                                  if c.get("output") is not None]
         pages[name]["buttons"] = [
             _pick(control, "id label disabled selected pressed expanded checked state") for control in page.get("controls", [])
             if control.get("tag") == "BUTTON" and control.get("label")

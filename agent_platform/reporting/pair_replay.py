@@ -34,8 +34,8 @@ def side_view(directory, label, report):
             entry.update(case=case["id"], title=case["title"], final=item["id"] == case.get("comparison_step"))
             page = item.get("page", {})
             entry["signals"] = _pick(page, "requests sockets console_errors")
-            controls = [_pick(c, "label type populated disabled") for c in page.get("controls", [])
-                        if "populated" in c]
+            controls = [_pick(c, "label type populated disabled region readonly output") for c in page.get("controls", [])
+                        if c.get("populated") is not None or c.get("readonly")]
             if controls:
                 entry["signals"]["fields"] = controls
             actual = item.get("actual")
@@ -71,7 +71,9 @@ def write_pair_replay(directory, report, *, reference=None, name="review.html"):
     if scan and (scan.get("base_sha"), scan.get("head_sha")) != (report["requested"]["base"], report["requested"]["head"]):
         if scan.get("status") != "failed":
             raise ValueError("Wrong static comparison")
-    data["static"] = {**_pick(scan, "summary status project_summary"),
+    data["static"] = {**_pick(scan, "summary status project_summary reconciliation change_intent"),
+                      "callers": [_pick(c, "source line symbol owner") for c in
+                                  scan.get("diff", {}).get("impact", {}).get("callers", [])[:40]],
                       "findings": [_pick(c, "path start_line end_line side title severity content suggestion evidence verified")
                                    for c in scan.get("comments", [])],
                       "gaps": scan.get("diff", {}).get("coverage_gaps", []),

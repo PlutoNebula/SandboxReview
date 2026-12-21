@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from agent_platform.llm.client import MODEL
+from agent_platform.integrations.pull_context import PullContext
 from agent_platform.projects.config import Commit, Identifier
 from agent_platform.static.grouping import ScanOptions
 
@@ -26,6 +27,8 @@ class Task(BaseModel):
     required_goals: list[GoalRequest] = Field(default_factory=list, max_length=10)
     base_sha: Commit | None = None
     head_sha: Commit | None = None
+    pr_context: PullContext | None = None
+    pr_number: int | None = Field(default=None, gt=0)
     preview: bool = False
     diff_file: str | None = Field(default=None, min_length=1)
     scan_path: str = "."
@@ -44,6 +47,11 @@ class Task(BaseModel):
                 raise ValueError("创建或删除引用时没有两个可对照的提交。")
         elif self.base_sha or self.head_sha:
             raise ValueError("SHA 仅适用于 compare 和 push。")
+        if self.pr_context or self.pr_number:
+            if self.mode != "push" or (self.pr_context and self.pr_number):
+                raise ValueError("只有 push 任务接受一种 PR 上下文来源。")
+            if self.pr_context:
+                self.pr_context.check_range(self.base_sha, self.head_sha)
         if self.mode == "push" and self.scan_path != ".":
             raise ValueError("push 按两个完整提交获取差异，不接受 scan_path。")
         if self.mode not in ("static", "combined", "push") and (self.diff_file or self.exclude or self.scan_path != "."):

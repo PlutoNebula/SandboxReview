@@ -1,5 +1,5 @@
 """Bind a call only when its lexical owner and target can be resolved."""
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import PurePosixPath
 import posixpath
 
@@ -36,12 +36,20 @@ class Graph:
         self.by_caller = defaultdict(list)
         self.edges, self.clues, self.gaps = [], [], []
         self.defs, self.imports, self.reverse = defaultdict(list), defaultdict(list), defaultdict(list)
-        self.locals = set()
+        self.locals = Counter()
+        self.instances, self.reassigned, self.uncertain = {}, set(), []
         for path, data in sorted(parsed.items()):
             for d in data["definitions"]:
                 self.defs[path, d["symbol"]].append(d)
             for owner, name in data["bindings"]:
-                self.locals.add((path, owner, name))
+                self.locals[path, owner, name] += 1
+            for decl in data.get("instances", ()):
+                self.instances[path, decl["scope"], decl["local"]] = decl
+            for owner, name in data.get("writes", ()):
+                for scope in chain(owner):
+                    if (path, scope, name) in self.locals:
+                        self.reassigned.add((path, scope, name))
+                        break
             for problem in data["gaps"]:
                 bucket = self.clues if problem["reason"] in {"dynamic_binding", "star_import"} else self.gaps
                 bucket.append(dict(problem, path=path, side=side))
@@ -97,10 +105,37 @@ class Graph:
                     targets.add(result)
         return next(iter(targets)) if len(targets) == 1 else None
 
-    def bind(self, path, call):
+    def instance_method(self, path, call, key, member):
+        decl = self.instances.get(key)
+        if not decl:
+            return None
+        # Look up the class where the instance was constructed, even for calls
+        # inside closures that shadow the import with another local variable.
+        if call.get("part") == "module" and decl["part"] == "instance":
+            return None
+        target = self.bind(path, {"owner": decl["scope"], "name": decl["constructor"],
+                                  "part": decl["part"], "line": decl["line"]}, follow_instance=False)
+        if target:
+            dest, name = target
+            symbol = f"{name}.{member}"
+            if self.locals[key] != 1 or key in self.reassigned or decl["nested"]:
+                self.uncertain.append((dest, symbol, path, call["line"]))
+                return self.clue(path, call, "ambiguous_instance")
+            methods = self.defs.get((dest, symbol), ())
+            if (len(methods) == 1 and methods[0].get("node_kind") == "method_definition"
+                    and not methods[0].get("static")):
+                return dest, symbol
+            return self.clue(path, call, "unresolved_instance_method")
+        if (path, decl["scope"], decl["constructor"].split(".")[0]) in self.imports:
+            self.clue(path, call, "unresolved_constructor")
+        return None
+
+    def bind(self, path, call, *, follow_instance=True):
         parts = call["name"].split(".")
         for scope in chain(call["owner"]):
             if (path, scope, parts[0]) in self.locals:
+                if follow_instance and len(parts) == 2:
+                    return self.instance_method(path, call, (path, scope, parts[0]), parts[1])
                 return None
             name = (scope + "." + call["name"]).lstrip(".")
             defs = self.defs.get((path, name), ())

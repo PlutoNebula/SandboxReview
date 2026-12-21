@@ -12,9 +12,20 @@ from urllib.parse import urlsplit
 
 from playwright.sync_api import Error, sync_playwright
 
+FIELD_KIND = r"""el => {
+  if (!el.matches('input,textarea,[contenteditable=true]')) return '';
+  const identity = [el.autocomplete, el.type, el.id, el.name, el.placeholder,
+    el.getAttribute('aria-label'), el.labels?.[0]?.innerText].join(' ');
+  if (el.tagName === 'INPUT' && /one-time-code|otp|验证码|verification.?code/i.test(identity)) return 'otp';
+  if (el.type === 'file' || /password|passcode|密码|api.?key|secret|token|credit.?card|cc-number/i.test(identity)
+      || /\b(?:sk-[\w-]{10,}|bearer\s+\S+)/i.test(el.value || el.innerText)) return 'private';
+  return '';
+}"""
+
 # Keep element handles only until the next observation. Reordered DOM nodes cannot
 # silently turn a click on an old element into a click on a new one.
 OBSERVE = r"""() => {
+  const fieldKind = """ + FIELD_KIND + r""";
   const targets = [], controls = [], texts = new Set(), regions = new Map();
   const landmark = 'aside,nav,header,main,footer,dialog,[role=dialog],[role=region],[role=menu],[role=list],[role=tabpanel],[role=complementary]';
   const region = el => {
@@ -53,11 +64,13 @@ OBSERVE = r"""() => {
     const buttonText = el.tagName === 'INPUT' && ['submit','button','reset'].includes(el.type) ? el.value : '';
     const label = (el.getAttribute('aria-label') || el.labels?.[0]?.innerText || buttonText ||
         el.placeholder || el.innerText || el.title || el.name || '').trim().slice(0,100);
-    const identity = [el.autocomplete,el.type,el.id,el.name,label].join(' ');
-    const otp = el.tagName === 'INPUT' && /one-time-code|otp|验证码|verification.?code/i.test(identity);
-    const privateField = /password|passcode|密码|api.?key|secret|token|credit.?card|cc-number|file/i.test(identity);
+    const kind = fieldKind(el), otp = kind === 'otp', privateField = kind === 'private';
+    const readonly = el.matches('input,textarea') && (el.readOnly || el.getAttribute('aria-readonly') === 'true');
+    const output = readonly && !kind ? el.value.slice(0,240) : undefined;
+    if (output) texts.add(output);
     targets.push(el);
     controls.push({id:targets.length,tag:el.tagName, type:el.type, label, otp, region:region(el).id,
+      ...(readonly ? {readonly, output} : {}),
       disabled:!!(el.disabled || privateField || el.getAttribute('aria-disabled') === 'true'),
       x:Math.round(r.x+r.width/2), y:Math.round(r.y+r.height/2),
       populated:!privateField && !otp && el.matches("input,textarea") ? !!el.value : null,
@@ -91,6 +104,7 @@ OBSERVE = r"""() => {
   return {targets, state:{controls, texts:Array.from(texts), title:document.title.slice(0,120),
     language:document.documentElement.lang, theme:document.documentElement.dataset.theme,
     viewport:{width:innerWidth,height:innerHeight},hiddenControls,regions:[...regions.values()].slice(0,24),
+    live_region:Array.from(document.querySelectorAll('output,[aria-live]:not([aria-live=off]),[role=status]')).some(visible),
     page_incomplete:lines.length>=320,text:lines.join('\n'),scrollY:Math.round(scrollY)}};
 }"""
 
@@ -268,11 +282,12 @@ class Browser:
         self.events.clear()
         self.sockets.clear()
         self.errors.clear()
-        masks = [page.locator("input:not([type=button],[type=submit],[type=reset],[type=checkbox],[type=radio]),"
-                              "textarea,[contenteditable=true]")]
+        fields = page.locator("input,textarea,[contenteditable=true]")
+        protected = fields.evaluate_all("els => els.map(" + FIELD_KIND + ")")
+        masks = [fields.nth(i) for i, kind in enumerate(protected) if kind]
         for secret in self.secrets:
             masks.append(page.get_by_text(secret, exact=False))
-        jpeg = page.screenshot(type="jpeg", quality=68, mask=masks, timeout=4000)
+        jpeg = page.screenshot(type="jpeg", quality=68, mask=masks, mask_color="#475569", timeout=4000)
         if self.secrets:
             def hide(value):
                 if isinstance(value, str):

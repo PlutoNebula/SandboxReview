@@ -31,7 +31,8 @@ def shape(node):
 
 
 def parse(parts):
-    data = {"definitions": [], "imports": [], "calls": [], "aliases": {}, "bindings": [], "gaps": []}
+    data = {"definitions": [], "imports": [], "calls": [], "aliases": {}, "bindings": [], "gaps": [],
+            "instances": [], "writes": []}
     # Forward diff selection also needs lexical scope. Keep a name when the
     # same line refers to both a loop variable and an imported binding.
     bound, free = set(), set()
@@ -87,7 +88,9 @@ def _part(data, part, bound, free):
             data["calls"].append({"owner": "", "name": code, "line": offset, "kind": kind, "part": kind})
         return
     lang = _grammar(part.get("lang") in {"tsx", "jsx", "js", "mjs", "cjs"})[0]
-    tree = parse_script(lang, code)
+    # A template binding is an expression. A bare object literal otherwise
+    # parses as a block with labels. Keep source line numbers unchanged.
+    tree = parse_script(lang, f"({code}\n)" if kind == "expression" else code)
     if tree.root_node.has_error:
         data["gaps"].append({"reason": "syntax_error", "part": kind, "line": offset})
         return
@@ -148,6 +151,18 @@ def _part(data, part, bound, free):
             return
         if typ == "variable_declarator":
             value, target = field(node, "value"), field(node, "name")
+            init = value
+            while init and init.type in {"parenthesized_expression", "as_expression", "satisfies_expression",
+                                         "non_null_expression"}:
+                init = init.named_child(0)
+            if init and init.type == "new_expression" and target.type == "identifier":
+                constructor = re.sub(r"\s+", "", text(field(init, "constructor")))
+                # A block-local declaration cannot establish a binding outside its block.
+                block = node.parent.parent
+                nested = (block.type not in {"program", "export_statement"} and
+                          not (block.type == "statement_block" and block.parent.type in FUNCTIONS))
+                data["instances"].append({"scope": scope, "local": text(target), "constructor": constructor,
+                                          "part": kind, "line": line, "nested": nested})
             if value and value.type == "call_expression" and text(field(value, "function")) in {"require", "import"}:
                 args = field(value, "arguments")
                 arg = args.named_child(0) if args and args.named_child_count else None
@@ -163,6 +178,12 @@ def _part(data, part, bound, free):
             if not value or value.type not in FUNCTIONS:
                 for name in names(target):
                     data["bindings"].append([scope, name])
+        if typ in {"assignment_expression", "augmented_assignment_expression", "update_expression"}:
+            lhs = field(node, "left") or field(node, "argument")
+            if lhs and lhs.type in {"identifier", "array_pattern", "object_pattern"}:
+                data["writes"].extend([scope, n] for n in names(lhs))
+        if typ == "catch_clause":
+            data["bindings"].extend([scope, n] for n in names(field(node, "parameter")))
         if typ == "assignment_expression":
             left, right = text(field(node, "left")), field(node, "right")
             if right and (left == "module.exports" or left.startswith(("exports.", "module.exports."))):
@@ -189,6 +210,7 @@ def _part(data, part, bound, free):
             params = field(node, "parameters") or field(node, "parameter")
             body = field(node, "body")
             owner = {"name": name, "symbol": symbol, "scope": scope, "line": line, "part": kind,
+                     "node_kind": typ, "static": any(c.type == "static" for c in node.children),
                      "end": node.end_point.row + offset, "exported": exported,
                      "signature": re.sub(r"\s+", "", text(params) + text(field(node, "return_type"))), "returns": []}
             data["definitions"].append(owner)

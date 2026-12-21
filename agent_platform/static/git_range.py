@@ -8,6 +8,7 @@ from pathlib import Path, PureWindowsPath
 from tempfile import TemporaryDirectory
 
 from agent_platform.projects.source import MAX_SOURCE, commit_at, git, source_archive
+from agent_platform.llm.vision import sanitize
 from agent_platform.static.diff import MAX_DIFF_BYTES, load_diff
 from agent_platform.static.review import build_scan
 
@@ -70,7 +71,11 @@ async def scan_range(workspace, profile, task):
             # The writer thread must release its files before Windows removes the temporary directory.
             await asyncio.gather(staging, return_exceptions=True)
             raise
+        intent = task.pr_context.brief() if task.pr_context else {}
+        if not intent and profile.config.description:
+            intent = {"project_description": profile.config.description[:3000]}
         scan = await build_scan(scratch, scratch / "head", preview=task.preview, excludes=tuple(task.exclude),
+                                intent=sanitize(intent),
                                 options=replace(task.options(), diff_file="changes.diff"),
                                 comparison={"base_root": scratch / "base", "base": task.base_sha,
                                             "head": task.head_sha, "renames": renames, "repository": profile.root,

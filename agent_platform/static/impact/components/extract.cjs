@@ -2,7 +2,7 @@
 'use strict'
 const fs = require('node:fs')
 const { parse: parseVue } = require('@vue/compiler-sfc')
-const { baseParse } = require('@vue/compiler-dom')
+const { parse: parseTemplate } = require('@vue/compiler-dom')
 const { parse: parseSvelte } = require('svelte/compiler')
 
 function extract({ language, text }) {
@@ -70,7 +70,7 @@ function extract({ language, text }) {
       if (node.type === 5) part('expression',base+node.content.loc.start.offset,node.content.content,local)
       for (const child of node.children || []) walk(child,local)
     }
-    walk(baseParse(d.template.content),[])
+    walk(parseTemplate(d.template.content),[])
   } else {
     const d = parseSvelte(text,{modern:true})
     for (const [block,kind] of [[d.module,'module'],[d.instance,'instance']]) {

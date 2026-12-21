@@ -16,6 +16,7 @@ from agent_platform.reporting.gate import apply_gate
 from agent_platform.reporting.semantic import visual_comparisons
 from agent_platform.reporting.pair_replay import write_pair_replay
 from agent_platform.reporting.push import merge_push
+from agent_platform.reporting.reconciliation import reconcile
 
 
 def side_brief(result, label):
@@ -107,6 +108,7 @@ async def acceptance(workspace: Path, profile: Profile, *, base=None, head=None,
         report["assertion_counts"] = assertion_counts(results)
     if push_scan is not None:
         scan = await push_scan
+        await reconcile(scan, report)
         write_json(directory / "static.json", scan)
         merge_push(report, scan, profile.config.gate)
     elif "single" not in sides:

@@ -4,7 +4,7 @@
 
 SandboxReview 是一个在本机运行的代码审查与 Web 回归测试工具。它按调用关系组织增量审查，用 Playwright 在 Base 和 Head 上执行固定用例或 AI 规划的场景，按断言比较结果。CLI、FastAPI、报告和 GitHub Check 共用同一份合并判定。
 
-[快速开始](#快速开始) · [双版本验收](#双版本验收) · [工作流图](docs/workflow.md) · [九页 PDF](docs/workflow.pdf) · [合并门禁](#合并门禁) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
+[快速开始](#快速开始) · [双版本验收](#双版本验收) · [PR 需求复核](#pr-需求复核) · [实时页面取证](#实时页面取证) · [合并门禁](#合并门禁) · [工作流图](docs/workflow.md) · [GitHub 自动检查](docs/git.md) · [API 与报告](docs/operations.md)
 
 ## 一行删除会影响哪些页面
 
@@ -33,7 +33,7 @@ uv run --locked file_agent.py check agent_platform/static --mode static --previe
 npm ci --prefix agent_platform/static/impact/components --ignore-scripts --no-audit --no-fund
 ~~~
 
-缺少组件解析器或遇到不支持的语法时，报告会列出覆盖缺口。无法确定目标的动态调用只作为线索保留。
+索引能从 `const cart = new Cart()` 追踪到 `cart.total()` 调用的实例方法。变量被重新赋值或存在同名绑定时，影响本次变更的歧义会记为 `ambiguous_instance`。Vue 模板支持 `<input>`、`<br>` 等 HTML 空元素和 `:class` 中的对象表达式。缺少解析器或遇到不支持的语法时，报告会列出覆盖缺口。
 
 | 想做什么 | 需要 OpenSandbox | 需要模型 |
 | --- | :---: | :---: |
@@ -67,6 +67,31 @@ uv run --locked compare_projects.py compare portal $before $after --no-ai
 ~~~powershell
 uv run --locked compare_projects.py push-check portal $before $after
 ~~~
+
+### PR 需求复核
+
+审查 PR 时，可以把标题、正文和关联 Issue 与实际变更一起交给模型。先确保本地项目仓库已有两个提交，再按[上下文格式](docs/git.md#按-pr-需求复核)准备一份本地 JSON。下面的命令从同一份文件读取提交范围和需求。
+
+~~~powershell
+$context = "projects/portal/pr.json"
+$pr = Get-Content -Raw -Encoding utf8 $context | ConvertFrom-Json
+uv run --locked compare_projects.py push-check portal $pr.base_sha $pr.head_sha --pr-context $context
+~~~
+
+公开仓库也可将 `--pr-context $context` 换成 `--pr 42`，用实际 PR 编号在线读取资料。此时两个 SHA 必须分别匹配 GitHub 返回的 Base 和 Head。两个选项互斥。CLI 会核对仓库和提交，仅在本地生成报告，不向 PR 发布评论或 Check。
+
+打开 `review.html` 的「增量静态审查」查看受影响的调用点和复核理由。`static.json` 保留全部原始意见，`reconciliation` 记录哪些变化符合需求、哪些行为保持原状、哪些仍待核实。自动归类需要可追溯的源码和双版本证据。高风险意见、安全类意见和证据不足的意见留给人工复核。已确认的动态回归仍会阻断合并。
+
+### 实时页面取证
+
+没有固定用例时，视觉模型会区分需要提交的表单和输入即更新的计算、转换、预览或校验页面。实时用例标记为 `live_update`。
+
+1. 在当前用例中实际填入数据，读取截图、可见文字和只读控件的 `output`，核对独立结果区或校验提示。输入框回显本身不能证明功能通过。
+2. 如果可见文字和只读结果都没有变化，等待 **2.5 秒**后再采集一次。期间不重复输入或提交，也不消耗额外的模型决策次数。
+3. 在 `review.html` 中选择用例，逐帧查看首次观察与复查结果，或跳到两侧各自的最终断言。两侧的 `evidence.json` 保存控件读数、观察步骤和截图引用。
+
+> [!IMPORTANT]
+> 普通输入和只读结果会出现在回放以及发送给视觉模型的截图中。浏览器只对识别到的密码、验证码、密钥等敏感字段做定向遮挡，无法保证识别所有敏感信息。请仅使用合成数据。
 
 ### 如何核对审查结论
 
@@ -114,7 +139,7 @@ uv run --locked file_agent.py check portal --mode combined --headless --goal "ho
 运行结束后，用浏览器打开 `reports/portal/<运行ID>/<尝试编号>/review.html`。左右方向键切换步骤，空格播放或暂停。`combined.md` 列出必测范围、失败和待补验项。模型摘要不可用时仍保留程序判定和原始证据。
 
 > [!IMPORTANT]
-> 启用模型会向配置的服务发送选中的源码、截图或文字证据，并可能产生费用。请使用可信的测试项目和合成数据。`--headless` 控制交互方式，`--no-summary-ai` 只关闭文字摘要。
+> 启用模型会向配置的服务发送选中的源码、PR 与 Issue 内容、截图或文字证据，并可能产生费用。请使用可信的测试项目和合成数据。`--headless` 控制交互方式，`--no-summary-ai` 只关闭文字摘要。
 
 ## 从一次 Push 到一份报告
 
@@ -135,7 +160,7 @@ flowchart LR
 
 - **静态范围**按修改行、依赖和反向调用关系分组。共享依赖的文件进入同一队列，独立队列可并发执行。
 - **动态验收**依次启动 Base 和 Head 两个独立沙箱。已有固定用例时，静态审查和浏览器任务可以并发启动。视觉模式先读取静态结果，再根据项目说明和首页生成计划。两侧共用目标和断言，各自根据实时页面操作。
-- **结果判定**分两步。固定用例逐断言比较，视觉用例由 AI 同时核对两侧输入、结果和截图。程序校验引用与证据，再按项目策略计算门禁。静态意见由开发者复核。
+- **结果判定**时，固定用例逐断言比较，视觉用例由 AI 同时核对两侧输入、结果和截图。有需求资料时，平台还会用双版本证据复核静态意见。程序校验引用与证据，再按项目策略计算门禁。
 
 使用 `push-check` 可在本地重放一段提交范围。启用 [GitHub Webhook](docs/git.md#通过-github-自动触发) 后，平台读取推送前后的 SHA，按投递 ID 去重。CLI 可以独立运行。需要排队、取消、重试和网页对照时，启动本地 FastAPI。
 
@@ -162,6 +187,6 @@ uv run --locked api_server.py
 | --- | --- |
 | [工作流分图](docs/workflow.md) · [PDF](docs/workflow.pdf) | 从任务分发到门禁与归档，每张图附对应源码模块 |
 | [项目接入](docs/projects.md) | Python / Node.js 项目配置、固定用例、模型设置、浏览器核验 |
-| [Git 与 GitHub](docs/git.md) | Diff 分组、双提交审查、分支过滤、Webhook 和 Checks |
+| [Git 与 GitHub](docs/git.md) | Diff 分组、双提交审查、PR 需求复核、分支过滤、Webhook 和 Checks |
 | [合并门禁与调用链](docs/regression-gate.md) | 逐断言判定、追踪深度、组件解析器、索引缓存和覆盖缺口 |
 | [运行与维护](docs/operations.md) | 服务连接、端口、任务 API、证据归档、摘要版本和代码目录 |

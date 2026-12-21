@@ -6,6 +6,7 @@ from importlib.util import find_spec
 from pathlib import Path
 
 from agent_platform.projects.config import catalog
+from agent_platform.interfaces.pull_options import add_pull_options, pull_inputs
 from agent_platform.workflows.contracts import Task
 from agent_platform.workflows.dispatch import dispatch
 
@@ -20,6 +21,7 @@ def main() -> int:
         if name == "push-check":
             action.add_argument("--preview", action="store_true")
             action.add_argument("--diff", dest="diff_file")
+            add_pull_options(action)
             action.add_argument("--no-summary-ai", action="store_true")
         else:
             action.add_argument("--no-ai", action="store_true")
@@ -49,6 +51,7 @@ def main() -> int:
         mode = {"run": "dynamic", "compare": "compare", "push-check": "push"}[args.command]
         no_ai = getattr(args, "no_ai", False)
         req = Task(project=args.project, mode=mode,
+                   **pull_inputs(args, workspace),
                    preview=getattr(args, "preview", False), diff_file=getattr(args, "diff_file", None),
                    base_sha=getattr(args, "base", None), head_sha=getattr(args, "head", None),
                    scripted=mode == "dynamic" and no_ai,

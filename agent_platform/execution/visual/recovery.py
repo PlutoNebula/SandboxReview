@@ -5,11 +5,31 @@ from dataclasses import dataclass, field
 
 def view(state):
     controls = tuple((c.get("label"), c.get("expanded"), c.get("selected"), c.get("populated"),
-                      c.get("disabled"), c.get("checked"), c.get("pressed")) for c in state["controls"])
+                      c.get("disabled"), c.get("checked"), c.get("pressed"), c.get("output"))
+                     for c in state["controls"])
     areas = tuple((r.get("role"), r.get("text"), tuple(i["name"] for i in r.get("icons", [])))
                   for r in state.get("regions", []))
     return (state.get("path"), state.get("viewport", {}).get("width"), state.get("scrollY"),
             state.get("text"), controls, areas)
+
+
+def needs_resample(goal, step, after):
+    """Ignore focus, input echo and network activity when checking for a visible result."""
+    if step["action"] != "fill" or after.get("error"):
+        return False
+    before = step["page"]
+    if not goal.get("live_update"):
+        if goal.get("fresh_input") or not any(
+                page.get("live_region") or any(c.get("readonly") for c in page["controls"])
+                for page in (before, after)):
+            return False
+
+    def result(page):
+        outputs = [(c.get("label"), c["output"]) for c in page["controls"] if c.get("output") is not None]
+        texts = [t for t in page.get("texts", []) if t != step.get("value")]
+        return page.get("path"), outputs, texts
+
+    return result(before) == result(after)
 
 
 def gap(step):

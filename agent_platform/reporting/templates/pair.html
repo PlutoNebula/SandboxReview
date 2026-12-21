@@ -82,11 +82,19 @@ $('play').onclick=()=>{if(timer)return stop();if(max===0)return;if(i===max)show(
 window.addEventListener('keydown',e=>{if(!e.target.matches('input,select')&&['ArrowLeft','ArrowRight'].includes(e.key)){stop();show(i+(e.key==='ArrowRight'?1:-1))}});
 select();
 const scan=data.static,s=scan.summary||{};
-add($('scan'),'p',[scan.status,(s.files_reviewed||0)+' 个文件',(s.chunks_reviewed||0)+' 个分块',scan.findings.length+' 条保留意见',(s.rejected_comments||0)+' 条引用被拒'].join(' · '));
+const audit=scan.reconciliation, intent=scan.change_intent;
+add($('scan'),'p',[scan.status,(s.files_reviewed||0)+' 个文件',(s.chunks_reviewed||0)+' 个分块',scan.findings.length+' 条原始意见',(s.rejected_comments||0)+' 条引用被拒'].join(' · '));
+if(intent?.number)details($('scan'),'PR #'+intent.number+' · '+intent.title,intent);
+if(scan.callers.length)table($('scan'),['受影响的调用点','所属函数','目标符号'],scan.callers.map(c=>[c.source+':'+c.line,c.owner,c.symbol]));
+if(audit){
+ add($('scan'),'h3','需求复核 · '+audit.intended+' 条需求内变化 · '+(audit.unchanged||0)+' 条保持原状 · '+audit.pending+' 条待核实');
+ add($('scan'),'p',audit.summary||'复核不可用，保留全部静态意见。');
+ for(const item of audit.decisions)details($('scan'),item.id+' · '+({intended:'符合需求',unchanged:'保持原状'}[item.state]||'待核实')+' · '+item.reason,item);
+}
 if(scan.gaps.length)details($('scan'),'覆盖缺口 · '+scan.gaps.length,scan.gaps);
 if(scan.rejections.length)details($('scan'),'引用拒绝原因',scan.rejections);
 if(scan.project_summary)details($('scan'),'静态审查摘要',scan.project_summary);
-for(const item of scan.findings){const d=add($('findings'),'details');add(d,'summary',[item.severity,item.side,item.path+':'+item.start_line,item.title].join(' · '));add(d,'pre',item.evidence);add(d,'p',item.content);add(d,'p',item.suggestion,'muted')}
+for(const [ix,item] of scan.findings.entries()){const d=add($('findings'),'details');add(d,'summary',['f'+(ix+1),item.severity,item.side,item.path+':'+item.start_line,item.title].join(' · '));add(d,'pre',item.evidence);add(d,'p',item.content);add(d,'p',item.suggestion,'muted')}
 for(const f of ['report.json','summary.md','base/evidence.json','head/evidence.json',...(scan.status?['static.json']:[])]){add($('links'),'a',f).href=f;add($('links'),'span','　')}
 for(const k of ss)for(const name of data.sides[k].traces){
  add($('links'),'a',k+' / '+name).href=k+'/artifacts/'+name;add($('links'),'span','　')

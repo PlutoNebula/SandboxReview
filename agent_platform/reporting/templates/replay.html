@@ -334,6 +334,7 @@ function display(){
     "本步模型输入　"+s.frame,lines(info),"当前显示　"+frame+"　"+page.path,"SHA-256　"+page.sha256,
     "\n请求记录",lines(page.requests.map(r=>net(r)+"  "+JSON.stringify(r))),"\nWebSocket",lines((page.sockets||[]).map(eventLabel)),
     "\n控制台错误",lines(page.console_errors),"\n按钮与状态",lines(page.buttons.map(b=>JSON.stringify(b))),
+    "\n只读结果",lines((page.outputs||[]).map(c=>JSON.stringify(c))),
     "\n可见区域与图标",lines((page.regions||[]).map(r=>JSON.stringify(r))),"\n可见文本",page.text
   ].join("\n");
   $("prev").disabled=!index;

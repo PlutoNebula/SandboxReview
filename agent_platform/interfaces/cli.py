@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from agent_platform.dynamic.browser import DEFAULT_MAX_PAGES, DEFAULT_QUESTION
+from agent_platform.interfaces.pull_options import add_pull_options, pull_inputs
 from agent_platform.paths import BROWSER_REPORT_DIR as DEFAULT_REPORT_DIR
 from agent_platform.paths import DEFAULT_SANDBOX_DIR, REVIEW_REPORT_DIR
 from agent_platform.projects.config import default_project
@@ -18,6 +19,7 @@ def task_from_args(action, args, workspace):
     if not target:
         target = "." if mode == "static" else default_project(workspace)
     fields = {k: v for k, v in vars(args).items() if k in Task.model_fields and v is not None}
+    fields.update(pull_inputs(args, workspace))
     fields.update(project=target, mode=mode, headless=action == "check" or getattr(args, "headless", False)
                   or not sys.stdin.isatty())
     return Task.model_validate(fields)
@@ -106,6 +108,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             combined.add_argument("--mode", required=True, choices=["static", "dynamic", "combined", "compare", "push"])
             combined.add_argument("--base-sha")
             combined.add_argument("--head-sha")
+            add_pull_options(combined)
             combined.add_argument("--preview", action="store_true")
             combined.add_argument("--scripted", action="store_true")
             combined.add_argument("--no-summary-ai", action="store_false", dest="summary_ai")

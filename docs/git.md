@@ -36,6 +36,44 @@ uv run --locked compare_projects.py push-check portal $before $after
 uv run --locked file_agent.py check portal --mode push --base-sha $before --head-sha $after
 ~~~
 
+### 按 PR 需求复核
+
+两种 CLI 都支持 `--pr <编号>` 或 `--pr-context <本地 JSON>`。前者访问公开的 GitHub API，
+从项目的 `github_repository` 或 GitHub origin 获取仓库名，读取标题、正文以及最多 5 个由
+`Fixes #...`、`Closes #...`、`Resolves #...` 关联的同仓库 Issue。手动提供的两个 SHA 必须与 PR 完全一致。
+这两个选项只适用于 `push`，不发布 Check 或评论。显式使用 `--pr` 的预览也会读取 GitHub。
+
+~~~powershell
+uv run --locked compare_projects.py push-check portal $before $after --pr 42
+uv run --locked file_agent.py check portal --mode push --base-sha $before --head-sha $after --pr-context projects/portal/pr.json
+~~~
+
+离线或遇到限流时可提供下列格式的本地文件。替换为实际仓库、完整提交 ID 和原始资料。
+平台校验仓库和提交，文件中的文字由提供者负责核实。API 的 `push` 任务支持 `pr_number` 或直接传入
+`pr_context` 对象。二者互斥。未提供 PR 时，可使用项目配置中的 `description` 作为参考。
+
+~~~json
+{
+  "repository": "owner/portal",
+  "number": 42,
+  "base_sha": "<完整 Base SHA>",
+  "head_sha": "<完整 Head SHA>",
+  "title": "允许保存空备注",
+  "body": "空备注不再阻止保存。Fixes #37",
+  "issues": [{"number": 37, "title": "备注选填", "body": "未填写备注时应能提交表单。"}]
+}
+~~~
+
+增量审查将需求作为不可信资料提供给静态队列、分块和视觉规划。两个版本执行后再向模型提交实际输入、
+预期、观察结果和证据编号。按场景轮流取样，优先最终断言。查看 `static.json` 中的 `change_intent`、
+`comments` 原始意见和 `reconciliation` 复核记录。只有匹配变更行、需求原文与恢复通过证据时才能归入
+`intended`，归入 `unchanged` 则要求双版本已核验的相同源码行和同一条两侧通过的证据。
+高危、安全类意见、证据不足或模型失败时保留待核实状态。复核不改变任何动态断言和回归阻断。
+
+JavaScript、TypeScript 和组件脚本中的 `new` 实例按声明作用域解析构造函数和方法，
+支持命名、默认、别名、命名空间及再导出。重赋值或同名绑定导致归属不确定时，不强行连边。
+对影响本次变更的歧义，查看 `diff.coverage_gaps` 中的 `ambiguous_instance`。
+
 默认自动生成差异。需要验证已有补丁时可加 `--diff changes.diff`，使用 `git -C projects/portal/repository diff --no-renames --no-ext-diff --no-textconv --unified=3 --output=../../../changes.diff $before $after --` 生成。补丁的文件和分块必须与 Git 计算出的范围一致，过期或缺失的分块会被拒绝。只有补丁、没有两份提交时，使用 `uv run --locked file_agent.py app-check portal --diff changes.diff --headless` 做当前版本的静态增量与浏览器验收。
 
 `POST /api/v2/tasks` 支持请求 `{"mode":"push","project":"portal","base_sha":"<完整提交>","head_sha":"<完整提交>","preview":true}`。去掉 `preview` 即执行双路检查。Agent 工具 `push_check` 同样接收项目 ID 和两个完整 SHA。结果目录内的 `static.json` 保存改动行、引用位置、队列和排除原因，`report.json` 保存阶段状态、比较结论与证据，`summary.md` 为可读报告。`--no-summary-ai` 仅关闭摘要生成，静态审查和无固定套件的视觉探索仍会调用模型。

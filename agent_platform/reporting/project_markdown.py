@@ -67,7 +67,8 @@ def excerpt(report):
     if delta := report.get("incremental"):
         evidence.append({"evidence_id": "push.static", "changed_files": delta["changed_files"][:20],
                          "referenced_files": delta["referenced_files"][:20], "status": report["stages"]["static"],
-                         "unconfirmed_findings": delta["findings"]})
+                         "unconfirmed_findings": delta["findings"],
+                         "review": delta.get("reconciliation", {}).get("summary")})
     rank = {name: index for index, name in enumerate(PRIORITY)}
     for row in sorted(report["results"], key=lambda item: rank.get(item["status"], 1)):
         pairs = sorted(row.get("assertions", []), key=lambda pair: PRIORITY.index(pair["status"]))
@@ -117,6 +118,13 @@ async def render(report: dict, directory: Path, *, use_ai=True, protect_latest=F
                      f"分组 {delta['queues']} 个、排除 {delta['excluded']} 个、待核实发现 {delta['findings']} 条",
                      f"- 差异 SHA-256 {delta.get('sha256') or '未取得'}",
                      f"- 双版本浏览器验收 {report['stages']['dynamic']}"])
+        if audit := delta.get("reconciliation"):
+            rows.append(f"- 需求复核 · {audit['status']} · 原始意见 {delta['raw_findings']} 条，"
+                        f"需求内变化 {audit['intended']} 条，保持原状 {audit.get('unchanged', 0)} 条，待复核 {audit['pending']} 条")
+            if audit.get("summary"):
+                rows.append(f"- {safe_text(audit['summary'])}")
+            for item in audit["decisions"]:
+                rows.append(f"- {safe_text(item['id'])} · {item['state']} · {safe_text(item['reason'])}")
         impact = delta.get("impact", {})
         for change in impact.get("changes", [])[:20]:
             risks = ", ".join(change["risks"]) or "普通变更"

@@ -6,6 +6,8 @@ from uuid import uuid4
 
 import httpx
 
+from agent_platform.integrations.pull_context import fetch_pull, repository_name
+
 from agent_platform.paths import REVIEW_REPORT_DIR
 from agent_platform.projects.config import inside
 from agent_platform.reporting.storage import write_json
@@ -36,6 +38,12 @@ async def check_push(workspace, profile, task, *, run_id, attempt, report_dir, o
             except (OSError, RuntimeError, ValueError, httpx.HTTPError, subprocess.SubprocessError) as error:
                 print(f"[push] {label} 拉取失败 · {type(error).__name__}", flush=True)
 
+    if task.pr_context or task.pr_number:
+        repository = await asyncio.to_thread(repository_name, profile)
+        pull = task.pr_context or await fetch_pull(repository, task.pr_number, task.base_sha, task.head_sha)
+        if pull.repository.casefold() != repository.casefold():
+            raise ValueError("PR 仓库与当前项目不匹配。")
+        task = task.model_copy(update={"pr_context": pull, "pr_number": None})
     if task.preview:
         data = await review_range(workspace, profile, task)
         path = (report_dir or workspace / REVIEW_REPORT_DIR) / f"push_preview_{uuid4().hex}.json"
