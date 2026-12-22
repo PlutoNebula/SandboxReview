@@ -542,7 +542,7 @@ def main() -> int:
     parser.add_argument("--base", default=os.environ.get("BASE_SHA_INPUT"))
     parser.add_argument("--head", default=os.environ.get("HEAD_SHA_INPUT"))
     parser.add_argument("--config-dir", default=os.environ.get("SBR_CONFIG_DIR", ".sandboxreview"))
-    parser.add_argument("--output-dir", default=os.environ.get("SBR_GENERATED_DIR", ".sandboxreview-generated"))
+    parser.add_argument("--output-dir", default=os.environ.get("SBR_GENERATED_DIR", "sandboxreview-generated"))
     args = parser.parse_args()
     if not args.repo or not args.project_id:
         return error("repo and project-id are required")
@@ -554,7 +554,7 @@ def main() -> int:
         return error("repository checkout not found")
     try:
         config_dir = relative_path(args.config_dir.strip("/") or ".sandboxreview")
-        output_dir = relative_path(args.output_dir.strip("/") or ".sandboxreview-generated")
+        output_dir = relative_path(args.output_dir.strip("/") or "sandboxreview-generated")
     except ValueError as exc:
         return error(str(exc))
     if output_dir == config_dir:
@@ -704,7 +704,7 @@ def main() -> int:
         f"- 文档：{len(context['readme_and_docs'])} 个，源码摘录：{len(context['source_excerpts'])} 个\n"
         f"- 生成用例：{len(suite['cases'])} 个；模型：`{MODEL}`\n"
         "- 配置由 AI 基于 Base 文档生成，未经人工审核；review job 将使用生成的配置执行双路验收。\n"
-        "- 生成目录：`.sandboxreview-generated/`（随 Artifact 上传，不写入仓库）。\n"
+        "- 生成目录：`sandboxreview-generated/`（随 Artifact 上传，不写入仓库）。\n"
     )
     return 0
 

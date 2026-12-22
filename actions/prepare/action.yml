@@ -21,7 +21,7 @@ inputs:
   generated-dir:
     description: Workspace-relative directory for AI-generated configuration when Base has none.
     required: false
-    default: .sandboxreview-generated
+    default: sandboxreview-generated
   deepseek-api-key:
     description: DeepSeek API key required only when Base has no .sandboxreview config and generation is needed.
     required: false

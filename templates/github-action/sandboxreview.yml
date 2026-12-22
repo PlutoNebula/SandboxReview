@@ -63,6 +63,7 @@ jobs:
         with:
           name: sandboxreview-generated-config-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ steps.prepare.outputs.config-dir }}
+          include-hidden-files: true
           retention-days: 14
 
   review:
