@@ -125,7 +125,10 @@ function extract({ language, text }) {
   return parts
 }
 
-for (const input of JSON.parse(fs.readFileSync(0,'utf8'))) {
+// On Linux a piped fd 0 may be non-blocking, making readFileSync(0) throw EAGAIN.
+// /dev/stdin reopens the same pipe as a blocking descriptor; Windows keeps fd 0.
+const inputPath = process.platform === 'win32' ? 0 : '/dev/stdin'
+for (const input of JSON.parse(fs.readFileSync(inputPath,'utf8'))) {
   try {
     process.stdout.write(JSON.stringify({parts:extract(input)}) + '\n')
   } catch (err) {

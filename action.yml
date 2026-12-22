@@ -90,6 +90,7 @@ runs:
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       with:
         enable-cache: true
+        cache-dependency-glob: ${{ github.action_path }}/uv.lock
 
     - name: Install SandboxReview engine
       shell: bash
@@ -193,7 +194,7 @@ runs:
       with:
         name: sandboxreview-${{ github.run_id }}-${{ github.run_attempt }}
         path: ${{ runner.temp }}/sandboxreview-action/reports/${{ inputs.project-id }}/
-        if-no-files-found: warn
+        if-no-files-found: ignore
         retention-days: ${{ inputs.artifact-retention-days }}
 
     - name: Publish run summary
