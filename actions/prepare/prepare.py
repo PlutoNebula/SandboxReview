@@ -379,11 +379,8 @@ def file_kind(path: str) -> str:
 
 
 def collect_context(repo: Path, base: str) -> dict:
-    # core.quotePath would otherwise return non-ASCII documentation paths as
-    # C-style quoted strings and hide Chinese docs from the generator.
-    listing = git(
-        repo, "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", base
-    ).stdout.decode("utf-8", "replace").splitlines()
+    # Enumerate tracked files for documentation and manifest selection.
+    listing = git(repo, "ls-tree", "-r", "--name-only", base).stdout.decode("utf-8", "replace").splitlines()
     files = [name for name in listing if name and file_kind(name) != "ignored"]
     docs: list[dict] = []
     manifests: list[dict] = []
