@@ -1,0 +1,54 @@
+# Starter workflow for using SandboxReview from another repository.
+# 1. Copy this file to .github/workflows/sandboxreview.yml.
+# 2. Set project-id to the id in .sandboxreview/project.json.
+# 3. Pin the SandboxReview reference below to a full commit SHA (recommended).
+# 4. For the default review-mode=push, add a repository secret named DEEPSEEK_API_KEY.
+name: SandboxReview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: "Base commit (40-character SHA). Defaults to head_sha."
+        required: false
+        type: string
+      head_sha:
+        description: "Head commit (40-character SHA). Defaults to the dispatched commit."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandboxreview-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  review:
+    name: SandboxReview
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out target at Head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: SandboxReview
+        uses: PlutoNebula/SandboxReview@<PINNED_SANDBOXREVIEW_SHA>
+        with:
+          project-id: my-app
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha || github.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
+          # push = static AI review + fixed Base/Head browser acceptance (needs DEEPSEEK_API_KEY)
+          # fixed = fixed Base/Head browser acceptance only (no model calls)
+          review-mode: push
+          deepseek-api-key: ${{ secrets.DEEPSEEK_API_KEY }}

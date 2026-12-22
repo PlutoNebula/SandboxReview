@@ -4,7 +4,7 @@
 
 SandboxReview 在本地运行。给它两个 Git 提交，它会分别启动改动前的 Base 和改动后的 Head，用 Playwright 执行同一组业务检查。你可以使用固定用例，也可以让 AI 根据代码变化和实时页面规划操作，最后在离线 HTML 中并排回放。
 
-[快速开始](#快速开始) · [双版本验收](#双版本验收) · [报告与门禁](#报告与门禁) · [工作流图](docs/workflow.md) · [GitHub 接入](docs/git.md#通过-github-自动触发)
+[快速开始](#快速开始) · [双版本验收](#双版本验收) · [报告与门禁](#报告与门禁) · [工作流图](docs/workflow.md) · [GitHub 接入](docs/git.md#通过-github-自动触发) · [其他仓库使用 Action](docs/github-action.md)
 
 ## 两个版本都失败，如何发现新增回归？
 
@@ -105,4 +105,4 @@ flowchart TD
 
 GitHub Push 事件触发增量审查与双版本验收，PR 事件运行固定用例对比。配置 GitHub App 后，结果可写回对应 Head 提交的 Check。
 
-[项目配置与用例](docs/projects.md) · [Diff 与 PR 复核](docs/git.md) · [门禁策略](docs/regression-gate.md) · [任务与归档](docs/operations.md) · [完整流程图 PDF](docs/workflow.pdf)
+[项目配置与用例](docs/projects.md) · [Diff 与 PR 复核](docs/git.md) · [门禁策略](docs/regression-gate.md) · [任务与归档](docs/operations.md) · [其他仓库使用 GitHub Action](docs/github-action.md) · [完整流程图 PDF](docs/workflow.pdf)
