@@ -257,6 +257,14 @@ def normalize_step(raw: object, case_index: int, step_index: int, errors: list[s
         errors.append(f"{prefix}: target must be a non-empty string")
         return None
     target = target.strip()
+    if action in {"text", "click", "wait", "fill"} and target.lower() in {
+        "title", "head", "meta", "script", "style",
+    }:
+        errors.append(
+            f"{prefix}: target must be a visible element, not <{target}>; "
+            "assert a visible heading such as h1 instead of <title>"
+        )
+        return None
     step: dict = {"id": step_id, "action": action, "target": target[:500]}
     if action in {"goto"}:
         if target.startswith(("http://127.0.0.1", "http://localhost", "https://127.0.0.1", "https://localhost")):
@@ -467,6 +475,7 @@ Allowed fixed-suite steps only:
 - {"id":"response","action":"response","target":"/api/path","method":"GET"|"POST"|..., "field":"status.or.user.email.or.$status","value":<string|number|boolean>}
   The field is a direct path into the JSON body (do not prefix it with "json."), or "$status" for the HTTP status.
 Each case must start with goto and contain at least one text or response assertion. Step and case ids match [a-z0-9][a-z0-9_-]{0,63}; ids are unique. Selectors are Playwright locators such as h1, input[placeholder="邮箱"], button:has-text("保存"). Prefer documented visible text and stable attributes.
+Only target visible elements with text/click/fill/wait. Never use <title>, <head>, <meta>, <script> or <style> as a text target; use the visible h1 or heading for page-title expectations.
 Return JSON only.
 """
 
