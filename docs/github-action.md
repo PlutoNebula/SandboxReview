@@ -105,8 +105,9 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 1. 添加 workflow、设置 `project-id` 与 `DEEPSEEK_API_KEY`，推荐先 push 到 `main`（首次没有配置时不存在 Base 配置；PR 添加 workflow 的触发取决于默认分支已有工作流）。
 2. prepare job 检查 **Base** 提交：
    - 已有完整 `.sandboxreview/project.json` 与 `suite`：**跳过生成**，review 按原配置运行（Attention-helper 当前就是该路径）；
-   - 不存在配置：读取 Base 的 README 与其他文档（以及有限的源码摘录用于启动命令与 selector），调用 DeepSeek 生成 `project.json`、`tests/browser.json`、`GENERATED.md`，上传为 `sandboxreview-generated-config-<run_id>-<attempt>`；
+   - 不存在配置（且不是下面的 Head 首次引入例外）：读取 Base 的 README 与其他文档（以及有限的源码摘录用于启动命令与 selector），调用 DeepSeek 生成 `project.json`、`tests/browser.json`、`GENERATED.md`，上传为 `sandboxreview-generated-config-<run_id>-<attempt>`；
    - 已有 `.sandboxreview` 但不完整：直接失败，**不会覆盖**已有内容。
+   - 非 PR 的首次引入例外：Base 无配置、Head 添加了完整 `.sandboxreview` 时，prepare 跳过生成，review 沿用原有的 Head 配置 bootstrap；这样手工恢复/首次提交配置的 push 不会被 AI 生成覆盖。PR 事件始终不从 Head 取配置，仍按 Base 或 Base 文档生成。
 3. review job 下载生成的配置并作为 `generated-config` 交给 Action；Base 已有配置时不下载，仍用 Base 配置。`.sandboxreview` 的必要性检查保留：最终必须有一份通过校验的 `project.json` 和固定 `suite`，生成结果也走同一校验。
 4. 生成规则以 **Base 文档中的业务预期**为准；源码只用于启动、路由和 selector 线索。文档没有定义的行为要写入 `unknowns`，不得编造断言。需要账号的流程要在用例内生成合成账号并完成注册（每个 case 使用独立账号，不依赖预置用户）。
 5. 生成配置是 **AI 候选，未经人工审核**，不写入 Git 仓库；它会随手写日志和 Artifact 保留。建议查看 `GENERATED.md` 与生成测试后，把认可的版本提交为 `.sandboxreview/`，后续运行便不再生成。
@@ -117,7 +118,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 ## 安全边界
 
 - 只对同仓库、非草稿 PR 自动执行；fork PR 与草稿跳过。需要外部 PR 时，按 v2.1 计划的批准与环境机制另行接入。
-- Base 已有 `.sandboxreview` 时，`project.json` 与 `tests/` 从 Base 读取，PR 对配置的修改不会在本轮生效。Base 没有配置时，生成 job 只读取 Base 的文档与源码，生成结果作为 Base 派生的候选配置使用；不会读取 PR 的 `.sandboxreview`。
+- Base 已有 `.sandboxreview` 时，`project.json` 与 `tests/` 从 Base 读取，PR 对配置的修改不会在本轮生效。Base 没有配置时，生成 job 只读取 Base 的文档与源码，生成结果作为 Base 派生的候选配置使用；不会读取 PR 的 `.sandboxreview`。仅非 PR 的首次引入场景允许 review 使用 Head 刚提交的完整 `.sandboxreview`（用于恢复/初次提交配置的 bootstrap）。
 - `DEEPSEEK_API_KEY` 只注入自动生成步骤和静态审查步骤的环境变量，不传给 OpenSandbox 容器、应用服务或安装步骤；示例 workflow 使用 repository secret 传递。
 - `github-token` 只注入最后发布 commit comment 的步骤；模板的 `review` job 需要 `contents: write` 才能发评论，`prepare` job 保持 `contents: read`。评论发布失败只产生 warning，不会掩盖验收结论。
 - AI 生成的配置和测试未经人工审核，可能遗漏文档行为或使用脆弱 selector；保留生成日志、`GENERATED.md` 与 Artifact，必要时先人工审阅再提交为 `.sandboxreview`。

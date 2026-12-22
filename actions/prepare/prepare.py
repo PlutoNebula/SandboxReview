@@ -603,6 +603,42 @@ def main() -> int:
         append_summary(f"SandboxReview: Base 已包含 `{config_dir}/project.json` 与固定套件，跳过自动生成。\n")
         return 0
 
+    # First-time onboarding via push/manual run: Base lacks the config, but Head
+    # adds a complete .sandboxreview. Let the review Action's existing trusted
+    # Head-config bootstrap handle this instead of asking AI to generate over it.
+    # Pull requests must never take config from their Head.
+    head_manifest = f"{config_dir}/project.json"
+    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
+    if (
+        event_name != "pull_request"
+        and head != base
+        and has_blob(repo, head, head_manifest)
+    ):
+        try:
+            head_existing = json.loads(read_blob(repo, head, head_manifest) or "")
+            head_suite = head_existing.get("suite")
+            if head_existing.get("id") != project_id:
+                raise ValueError(
+                    f"project.json id {head_existing.get('id')!r} does not match project-id {project_id!r}"
+                )
+            if not isinstance(head_suite, str) or not pure_relative(head_suite):
+                raise ValueError("project.json suite must be a relative path")
+            if not has_blob(repo, head, f"{config_dir}/{head_suite}"):
+                raise ValueError(f"suite {head_suite!r} is missing from {config_dir}")
+        except (TypeError, ValueError) as exc:
+            return error(f"Head adds an incomplete .sandboxreview config; refusing to bootstrap it: {exc}")
+        print(
+            f"Base {base} has no {existing_manifest}; Head {head} adds a complete config. "
+            "Using the Head config bootstrap (no generation)."
+        )
+        write_output("generated", "false")
+        write_output("config-dir", "")
+        append_summary(
+            f"SandboxReview: Base 无 `{config_dir}/project.json`，但 Head 添加了完整配置；"
+            "本次非 PR 运行使用 Head 配置 bootstrap（首次引入配置），不调用 AI。\n"
+        )
+        return 0
+
     key = os.environ.get("DEEPSEEK_API_KEY", "").strip()
     if not key:
         repository = os.environ.get("GITHUB_REPOSITORY", "<owner>/<repo>")
