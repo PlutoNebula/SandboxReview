@@ -4,6 +4,8 @@
 
 本轮验证的是**当前已实现能力**，不是 [v2.1 实施计划](../../plans/01-github-action-plan.md)中的 GitHub Action、审批、评论/Check 机器人或新增的采样/账号能力；该计划尚未实现。本轮也没有调用模型，未覆盖 AI 静态审查、AI 视觉探索、MySQL、并发取消或 GitHub 回写。
 
+> 后续更新（2026-12-22）：已在 Attention-helper 接入 GitHub Actions 固定套件试点，云端基线与受控回归验证通过，见文末[GitHub Actions 云端试点](#github-actions-云端试点2026-12-22)。
+
 ## 结论
 
 - **基线通过**：5 个固定用例、46 条断言；两个独立沙箱均启动成功并销毁；门禁 `allow`、Check `success`、退出码 0。
@@ -103,3 +105,16 @@ git -C projects/attention-helper/repository commit -m "test: stop no longer rest
 ```
 
 暂停回归使用 `patches/pause-regression.patch` 和相同流程。配置假定测试副本位于 `projects/attention-helper/repository`，且 `projects/attention-helper/tests/browser.json` 存在；项目配置、报告目录和工作区数据库都在 `.gitignore` 中，不应提交到 SandboxReview。
+
+## GitHub Actions 云端试点（2026-12-22）
+
+Attention-helper 已接入 GitHub Actions 固定套件试点，代码位于 Attention-helper `main` 的 `ba873bf`：工作流是 [.github/workflows/sandboxreview.yml](https://github.com/PlutoNebula/Attention-helper/blob/main/.github/workflows/sandboxreview.yml)，受测配置和用例在 [.sandboxreview/](https://github.com/PlutoNebula/Attention-helper/tree/main/.sandboxreview)。
+
+- 在 `ubuntu-24.04` GitHub 托管运行器上启动 OpenSandbox Server 1.3.0，执行 `compare --no-ai`；Base 与 Head 各使用一个独立沙箱。固定用例与配置固定取自 Base 提交，Head 只作为被测应用。
+- 非草稿、同仓库分支的 `pull_request` 自动触发，`push` 到 `main` 与 `workflow_dispatch` 也会触发；fork PR 和草稿跳过。配置了 job 超时、并发组、运行摘要和 14 天报告产物。
+- 云端基线（`workflow_dispatch`，`978ed97` → `978ed97`）：**成功**，5 用例 / 46 断言，退出码 0，约 3m17s。[运行 51023932469](https://github.com/PlutoNebula/Attention-helper/actions/runs/51023932469)。
+- 云端停止回归（Base `978ed97` → 临时提交 `3bebe2e`，分支已删除）：按预期**失败**，`timer_flow.timer_reset` 从 `25:00` 变为 `24:58`，门禁 `block`、退出码 1，其余 45 条断言通过；产物仍成功上传。[运行 51024954055](https://github.com/PlutoNebula/Attention-helper/actions/runs/51024954055)。
+- 自动 `main` push 触发（`978ed97` → `ba873bf`）：**成功**，5 用例 / 46 断言，约 2m29s。[运行 51025952699](https://github.com/PlutoNebula/Attention-helper/actions/runs/51025952699)。
+- 已实测的云端环境问题：浏览器镜像首次拉取超过 SDK 30 秒创建请求超时，随后在工作流中于 `compare` 前预拉取 `project.json.image` 与 `opensandbox/execd:release-1.3.0`，问题消除；Action 依赖与 SandboxReview 引擎均按完整 SHA 固定。
+
+这是**固定套件试点的 GitHub Actions 工作流**，直接调用现有 SandboxReview CLI，不是 v2.1 设想的 `action.yml` 通用 Action，也没有 PR 评论、独立 Check/App 发布、审批、`sandboxreview:skip` 或 AI 探索。`pull_request` 触发已接线，但本轮通过 `workflow_dispatch` 与 `main` push 验证，未创建真实 PR。本地试点中“暂停后继续倒计时”的漏报仍是当前云端套件未覆盖的缺口。
