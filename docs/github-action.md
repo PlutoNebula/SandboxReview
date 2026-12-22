@@ -68,6 +68,35 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - 首次添加 `.sandboxreview` 的 push/手动运行，如果 Base 提交还没有配置，Action 会**仅在非 PR 事件**临时使用 Head 的配置作为 bootstrap，并打印说明；PR 事件仍要求 Base 已包含配置，避免 PR 自行放宽验收条件。
 - `fixed` 模式不需要密钥，适合本地/低成本验证；需要 AI 时显式使用默认的 `push` 模式。
 
+## 原仓库还没有 `.sandboxreview` 怎么办
+
+`.sandboxreview/` 是被测仓库自己的接入配置，不是 SandboxReview 自带的，也不会被 Action 自动猜测或生成。目标仓库需要先补上它，再接入 workflow。
+
+最小目录：
+
+```text
+目标仓库/
+  .github/workflows/sandboxreview.yml   # 从 templates/github-action/ 复制
+  .sandboxreview/
+    project.json                        # 受测项目配置
+    tests/browser.json                  # 至少一个固定用例
+```
+
+- `project.json` 的 `id` 必须等于 workflow 的 `project-id`；`suite` 指向固定用例文件（当前 v0.1 必需）。
+- `services` 说明目标应用如何启动以及哪个 URL 表示就绪；`setup` 说明依赖安装/构建命令；这些命令都在 Playwright 沙箱内执行。
+- `repository` 字段不需要填写目标仓库的 GitHub 路径：Action 会把它改写为隔离工作区中的 checkout 路径。
+- 最小可运行示例见 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)（Node 状态页，只含一个固定用例）；更完整的 Vue + FastAPI 示例是 Attention-helper 的 [`.sandboxreview/project.json`](https://github.com/PlutoNebula/Attention-helper/blob/main/.sandboxreview/project.json) 和 [tests/browser.json](https://github.com/PlutoNebula/Attention-helper/blob/main/.sandboxreview/tests/browser.json)。
+
+首次接入顺序（重要）：
+
+1. 先在本地写好 `.sandboxreview`（从 demo 或 Attention-helper 复制后改服务命令、端口、标题与断言）。
+2. 把配置、固定用例和 starter workflow 一起提交到默认分支；首次接入推荐直接 push 到 `main`，或先把 onboarding PR 合并。**不要期待“添加配置的 PR”本身能立即通过**：Action 安全策略要求 PR 从 Base 读取配置，Base 还没有配置时会拒绝运行。
+3. 对首次接入的 `push` 或 `workflow_dispatch`，如果 Base 还没有配置，Action 会仅为这类非 PR 运行临时使用 Head 配置进行 bootstrap，并打印提示；之后 PR 必须等配置已在 Base 中。
+4. 设置 `DEEPSEEK_API_KEY` secret 后运行。只想先验证固定套件可把调用步骤的 `review-mode` 改为 `fixed`，不需要密钥。
+5. 第一次 PR 前先确认默认分支已有 `.sandboxreview`；之后 PR 修改配置不会在本轮生效，需要另行合并后重跑。
+
+如果目标仓库没有可用的健康检查 URL，也可以给浏览器验收一个已经能打开的页面作为 `ready`；至少准备一个“打开页面并核对标题/关键文本”的固定用例。
+
 ## 安全边界
 
 - 只对同仓库、非草稿 PR 自动执行；fork PR 与草稿跳过。需要外部 PR 时，按 v2.1 计划的批准与环境机制另行接入。
