@@ -1,0 +1,28 @@
+diff --git a/frontend/src/components/PomodoroTimer.vue b/frontend/src/components/PomodoroTimer.vue
+index fc1e68f..e0309d7 100644
+--- a/frontend/src/components/PomodoroTimer.vue
++++ b/frontend/src/components/PomodoroTimer.vue
+@@ -222,10 +222,6 @@ const startTimer = () => {
+ // 暂停计时器
+ const pauseTimer = () => {
+   pomodoroStore.pause();
+-  if (timerInterval) {
+-    clearInterval(timerInterval);
+-    timerInterval = null;
+-  }
+ };
+ 
+ // 停止计时器
+diff --git a/frontend/src/store/pomodoro.js b/frontend/src/store/pomodoro.js
+index 4e60969..e8ad962 100644
+--- a/frontend/src/store/pomodoro.js
++++ b/frontend/src/store/pomodoro.js
+@@ -66,7 +66,7 @@ export const usePomodoroStore = defineStore("pomodoro", {
+     
+     // 减少剩余时间
+     decreaseTime() {
+-      if (this.status === 'running' && this.remainingTime > 0) {
++      if (this.remainingTime > 0) {
+         this.remainingTime--;
+       }
+     },

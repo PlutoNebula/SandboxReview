@@ -1,0 +1,105 @@
+# Attention-helper 试点测试
+
+2026-12-22，以当前仓库的本地 CLI（`compare --no-ai`）在 [Attention-helper](https://github.com/PlutoNebula/Attention-helper) 上执行了一轮双版本固定用例验收。本文记录测试范围、结果、可复现材料和已知覆盖缺口。
+
+本轮验证的是**当前已实现能力**，不是 [v2.1 实施计划](../../plans/01-github-action-plan.md)中的 GitHub Action、审批、评论/Check 机器人或新增的采样/账号能力；该计划尚未实现。本轮也没有调用模型，未覆盖 AI 静态审查、AI 视觉探索、MySQL、并发取消或 GitHub 回写。
+
+## 结论
+
+- **基线通过**：5 个固定用例、46 条断言；两个独立沙箱均启动成功并销毁；门禁 `allow`、Check `success`、退出码 0。
+- **检出停止计时器回归**：Head 删除 `pomodoro.stop()` 中的时长重置后，`timer_reset` 从 Base 的 `25:00` 变为 Head 的 `24:58`；门禁 `block`、`failure`、退出码 1。
+- **漏报暂停倒计时回归**：Head 让暂停后仍继续递减（按钮仍正确切换为“开始”），固定套件仍以 46/46 通过。原因不是比较器，而是当前固定探针没有“暂停后在一段时间内重复采样”的动作，固定用例也没有该断言。**因此当前 `passed` 不能视为番茄钟行为已验证。**
+
+该结果与 [v2.1 联合验收清单](../../plans/02-implementation-and-acceptance.md)中要求的限时采样、证据新鲜度和每用例独立账号缺口一致。
+
+## 本次测试材料
+
+- [project.json](project.json)：本轮运行的受信项目配置（镜像、安装、服务、端口、预算）。
+- [tests/browser.json](tests/browser.json)：5 个固定用例，共 106 步。
+- [patches/](patches)：两个可控回归的最小补丁，基于 Attention-helper `395280f`。
+- [images/](images)：三个回放页截图；完整交互式 `review.html` 保存在本机 `reports/attention-helper/`，未随仓库提交。
+
+用例覆盖：
+
+| 用例 | 主要断言 |
+| --- | --- |
+| `login_flow` | 从注册页开始执行注册与登录；核对注册/登录接口返回、当前用户、受保护任务页与空任务列表 |
+| `task_flow` | 新建任务返回标题和 `pending`；刷新后仍为待处理；点击完成后显示已完成；再次刷新仍为已完成 |
+| `stats_empty` | 新账号进入统计页；`/api/statistics`、`/api/statistics/detailed` 与两处“已完成”卡片均为 0 |
+| `stats_after` | 同一空账号完成任务后进入统计页；两个接口与两处卡片均从 0 变为 1 |
+| `timer_flow` | 初始 25:00；开始后读到 24 分钟段；暂停后按钮变为“开始”；恢复后按钮变为“暂停”；停止后回到 25:00 |
+
+## 运行结果
+
+| 运行 | Base → Head | 结果 | 门禁 | 耗时 |
+| --- | --- | --- | --- | --- |
+| 基线（同一提交两端） | `395280f` → `395280f` | 5 用例 / 46 断言通过 | allow · success · exit 0 | 3m14s |
+| 停止计时器不再重置 | `395280f` → `cd39fe5` | 45 通过 + 1 个 `regression_candidate` | block · failure · exit 1 | 3m25s |
+| 暂停后仍继续倒计时 | `395280f` → `f335158` | 5 用例 / 46 断言通过（**漏报**） | allow · success · exit 0 | 3m16s |
+
+### 基线
+
+运行目录：`reports/attention-helper/793fa19445cb470f8aa8272b7ed47beb/1/`。
+
+- `status=passed`；`assertion_counts={passed:46}`；`coverage.required=5`、`missing=[]`。
+- 两个沙箱：`e2fe6ca9-ddc7-44ab-b047-76c2b66fda0f`、`6ee9952c-d653-4d6c-baf5-9e4fe3320466`，均 `sandbox_destroyed=true`。
+- [回放页截图](images/baseline-replay.png)。回放可在本地 `review.html` 中离线浏览；页首在没有运行标签时显示 `/ undefined`（非阻断 UI 小问题）。
+
+### 停止计时器回归
+
+[stop-regression.patch](patches/stop-regression.patch) 删除 `frontend/src/store/pomodoro.js` 中 `stop()` 的 `this.remainingTime = ...`。它模拟“停止只改状态、不恢复时长”。
+
+- 运行目录：`reports/attention-helper/4ca0ca6af04f4a79a30cb8f3455d43b3/1/`。
+- 唯一失败断言：`timer_flow.timer_reset`；Base `25:00` → Head `24:58`。
+- `gate.decision=block`、`conclusion=failure`、退出码 1；其他 45 条断言通过，`coverage.missing=[]`。
+- 沙箱 `c6cf1d8d-e19c-4288-b42c-225a81cef604`、`df2c98a3-d619-4a56-a709-d2b152f9bd1e` 均已销毁。
+- [回放页截图](images/stop-regression-replay.png)。
+
+### 暂停后仍继续倒计时（漏报）
+
+[pause-regression.patch](patches/pause-regression.patch) 同时：
+
+1. 在 `frontend/src/components/PomodoroTimer.vue` 的 `pauseTimer` 中不再 `clearInterval`；
+2. 在 `frontend/src/store/pomodoro.js` 的 `decreaseTime` 中移除 `status === 'running'` 检查。
+
+这样按钮按正常逻辑从“暂停”切换为“开始”，但计时值继续下降。
+
+- 运行目录：`reports/attention-helper/e734d75b8e464232a44677bdbe2a9dcb/1/`。
+- 结果：5 用例 / 46 断言全部通过，`gate.decision=allow`、`conclusion=success`、退出码 0；沙箱 `20353943-fa5d-4fcf-9101-c98edce84274`、`29d466ce-c9d9-47be-8d4d-41628a81f59c` 均已销毁。
+- 当前 `timer_flow` 只断言按钮文字与开始/停止时刻的文本；没有在暂停确认后等待并重复读取 `.timer-display .time`。当前 `browser_probe` 的 `text` 断言命中即返回，也缺少限时多点采样。
+- 这正是需要优先补齐的能力：固定探针增加多点计时采样，固定用例断言“暂停确认后至少两秒保持”，并保存时间戳与原始读数。
+
+## 其他观察
+
+- **账号/数据隔离**：`stats_after` 依赖 `stats_empty` 先创建的同账号，复用同一侧数据库。当前探针没有账号准备/注入能力，只能这样运行；重跑前需使用全新数据库，否则注册冲突或统计出现重复任务。它不能替代每用例独立合成账号。
+- **静态影响范围**：对两个回归执行 `push-check --preview`，都只选中了变更文件本身；停止回归的 `impact.callers` 为空，未扩展到调用 `pomodoroStore.stop()` 的 `PomodoroTimer.vue`。暂停回归识别了组件内 `@click="pauseTimer"` 的同文件事件绑定，但 `decreaseTime` 的跨文件调用方未扩展。Pinia store action 的静态调用连边值得单独复核。
+- **运行环境**：沙箱实际为 Python 3.11.2、Node 18.20.4、Playwright 1.57.0、Chromium 143.0.7499.4；README 标称 Python 3.14，本次核心链路在 3.11.2 下跑通，但未覆盖全部页面与 MySQL。每侧安装约 pip 28 秒、`npm ci` 9 秒、固定套件约 46 秒。
+- **清理**：三轮共 6 个沙箱均已销毁，控制端确认无残留沙箱容器。测试副本的 `main` 保持在未改动的 `395280f`，回归提交只存在于本地，未推送 Attention-helper。
+
+## 复现
+
+在 SandboxReview 根目录准备测试副本并复制配置：
+
+```powershell
+git clone https://github.com/PlutoNebula/Attention-helper.git projects/attention-helper/repository
+git -C projects/attention-helper/repository checkout 395280f4fcf7ff0a000dade0d13901b9aa97f1a3
+Copy-Item docs/pilots/attention-helper/project.json projects/attention-helper/project.json
+Copy-Item docs/pilots/attention-helper/tests projects/attention-helper/tests -Recurse
+```
+
+基线：
+
+```powershell
+uv run --locked compare_projects.py compare attention-helper `
+  395280f4fcf7ff0a000dade0d13901b9aa97f1a3 395280f4fcf7ff0a000dade0d13901b9aa97f1a3 --no-ai
+```
+
+复现可控回归时，在测试副本上应用补丁、提交为 Head，再用 `compare attention-helper <base> <head> --no-ai`：
+
+```powershell
+git -C projects/attention-helper/repository apply (Resolve-Path docs/pilots/attention-helper/patches/stop-regression.patch)
+git -C projects/attention-helper/repository add frontend/src/store/pomodoro.js
+git -C projects/attention-helper/repository commit -m "test: stop no longer restores pomodoro duration"
+```
+
+暂停回归使用 `patches/pause-regression.patch` 和相同流程。配置假定测试副本位于 `projects/attention-helper/repository`，且 `projects/attention-helper/tests/browser.json` 存在；项目配置、报告目录和工作区数据库都在 `.gitignore` 中，不应提交到 SandboxReview。

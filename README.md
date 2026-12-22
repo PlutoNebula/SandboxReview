@@ -91,6 +91,14 @@ flowchart TD
 
 遇到 HTTP 错误时，平台仍会尝试保存错误页截图。若同一请求仅在 Base 出错，截图完整、Head 必测断言全部通过且无其他阻断项，门禁可给出 `baseline_http_gap` 警告。缺失的业务对照仍标为 `inconclusive`。
 
+## 计划与试点
+
+- [v2.1 通用 GitHub Action 与审查机器人实施计划](docs/plans/01-github-action-plan.md)（规划，尚未实现）
+- [v2.1 开发拆解与联合验收清单](docs/plans/02-implementation-and-acceptance.md)
+- [Attention-helper 试点测试记录](docs/pilots/attention-helper/README.md)（当前本地 CLI 的固定用例验收；含已知漏报）
+
+上述计划描述后续 GitHub Action 与审查机器人能力，不代表当前版本已具备；当前可执行能力以本文及现有 docs 为准。
+
 ## 自动化与文档
 
 运行 `uv run --locked api_server.py` 启动本地 FastAPI 和 SQLite 任务队列，打开[双版本对照页](http://127.0.0.1:8000/regressions)或 [API 文档](http://127.0.0.1:8000/docs)。
