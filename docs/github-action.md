@@ -122,6 +122,25 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - 仅当报告存在时发布；报告生成前失败不发 commit status。token 缺失、权限不足或 API 失败只输出 warning，不改变验收结论。
 - fork PR 只读 token 仍无法发布；`pull_request` 使用 Head commit，`push` 使用推送后的 commit。
 
+## 生成预检（Generation preflight）
+
+无 `.sandboxreview` 时，模板的 `prepare` job 在生成配置之后、上传 artifact 之前，会调用同一个 Action 的 `preflight-only: true` 模式：
+
+1. 将生成的配置按 Base=Head 实际运行一遍（真实 setup、services、ready URL 和生成的用例）；
+2. 若失败，把报告中的 Base/Head 启动错误、失败断言、覆盖缺口和命令日志交给 DeepSeek，要求修复整套生成的 `project.json` + `tests/browser.json`；
+3. 最多自动修复 `preflight-repairs` 轮（模板为 2），每轮修复后重新执行 Base=Head 预检；
+4. 只有预检通过才上传（可能已被修复的）生成配置，随后 review job 才执行真实 Base/Head 验收。
+
+若预检在修复后仍然失败：
+
+- `prepare` job 直接失败，report 为 `generation preflight failed`，**不会进入 review，也不会产生 `required_gap` 验收报告**；
+- 运行摘要列出最后一次失败原因与修复建议（依赖安装、数据库/env、ready URL、用例覆盖等）；
+- 生成配置预检与修复不替代人工责任：生成器的环境推断仍可能不完整，失败时请补 `.sandboxreview` 或修复生成器。
+
+生成上下文还会读取 PR 标题/描述、提交信息和 changed files（`change_focus`），但只作为“本次应关注哪些流程”的提示。预检会用 changed files 做启发式覆盖检查（例如 `pomodoro.js` 应出现 timer/番茄等测试线索），缺覆盖会触发修复；**业务预期仍以 Base README/docs 为准**，不会按 PR 描述改写预期。
+
+内部输入：`preflight-only`（模板 prepare job 使用）、`preflight-repairs`（0–2，默认 2）。这些输入不需要消费者手动设置。
+
 ## 原仓库还没有 `.sandboxreview` 怎么办
 
 当前 starter workflow 已带 **prepare job**（位于 review 之前），所以原仓库不需要事先手写 `.sandboxreview`：
