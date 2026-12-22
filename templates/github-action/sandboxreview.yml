@@ -51,7 +51,7 @@ jobs:
 
       - name: Detect or generate SandboxReview config
         id: prepare
-        uses: PlutoNebula/SandboxReview/actions/prepare@c7cea902737c3fa42135863c40f1d4e68921944b
+        uses: PlutoNebula/SandboxReview/actions/prepare@3a18d9947eab05420d3d133591a26f204ae78c4a
         with:
           project-id: my-app
           base-sha: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha || github.sha }}
@@ -93,7 +93,7 @@ jobs:
           path: sandboxreview-generated-config
 
       - name: SandboxReview
-        uses: PlutoNebula/SandboxReview@c7cea902737c3fa42135863c40f1d4e68921944b
+        uses: PlutoNebula/SandboxReview@3a18d9947eab05420d3d133591a26f204ae78c4a
         with:
           project-id: my-app
           generated-config: ${{ needs.prepare.outputs.generated == 'true' && 'sandboxreview-generated-config' || '' }}
