@@ -45,8 +45,12 @@ inputs:
     description: "Post a detailed commit comment from the report: off, failure (only failed reviews), or always. Reruns update an existing comment in place."
     required: false
     default: "off"
+  commit-status:
+    description: "Post a commit status with a short summary and details link: off, failure (only failed reviews), or always. Requires statuses: write and github-token."
+    required: false
+    default: "off"
   github-token:
-    description: "Token used to create/update commit comments. Pass github.token or secrets.GITHUB_TOKEN; requires contents: write when commit-comment is enabled."
+    description: "Token used for commit comments/statuses. Pass github.token or secrets.GITHUB_TOKEN; requires contents: write for commit-comment and statuses: write for commit-status."
     required: false
     default: ""
 
@@ -227,6 +231,7 @@ runs:
 
     - name: Publish commit comment
       if: always()
+      id: publish-comment
       shell: bash
       env:
         SBR_WORK: ${{ runner.temp }}/sandboxreview-action
@@ -244,6 +249,25 @@ runs:
           . "$SBR_WORK/stage.env"
         fi
         python3 "${{ github.action_path }}/actions/run/comment.py"
+
+    - name: Publish commit status
+      if: always()
+      shell: bash
+      env:
+        SBR_WORK: ${{ runner.temp }}/sandboxreview-action
+        SBR_PROJECT_ID: ${{ inputs.project-id }}
+        SBR_REVIEW_MODE: ${{ inputs.review-mode }}
+        SBR_COMMIT_STATUS: ${{ inputs.commit-status }}
+        SBR_GITHUB_TOKEN: ${{ inputs.github-token }}
+        SBR_DETAIL_URL: ${{ steps.publish-comment.outputs.comment-url }}
+        BASE_SHA_INPUT: ${{ inputs.base-sha }}
+        HEAD_SHA_INPUT: ${{ inputs.head-sha }}
+      run: |
+        set -euo pipefail
+        if [[ -f "$SBR_WORK/stage.env" ]]; then
+          . "$SBR_WORK/stage.env"
+        fi
+        python3 "${{ github.action_path }}/actions/run/status.py"
 
     - name: Stop OpenSandbox server
       if: always()

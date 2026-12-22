@@ -39,6 +39,17 @@ def info(message: str) -> None:
     print(message)
 
 
+def write_output(key: str, value: str) -> None:
+    path = os.environ.get("GITHUB_OUTPUT")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as handle:
+            handle.write(f"{key}={value}\n")
+    except OSError:
+        pass
+
+
 def first(*values: object) -> str:
     for value in values:
         if isinstance(value, str) and value.strip():
@@ -559,6 +570,8 @@ def main() -> int:
             body=body, existing=existing,
         )
         action = "Updated" if existing else "Created"
+        if url:
+            write_output("comment-url", url)
         print(f"{action} SandboxReview commit comment: {url}")
     except ApiError as exc:
         warning(f"Could not publish commit comment: {exc}")
