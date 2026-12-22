@@ -6,6 +6,8 @@
 
 > 后续更新（2026-12-22）：已在 Attention-helper 接入 GitHub Actions 固定套件试点，云端基线与受控回归验证通过，见文末[GitHub Actions 云端试点](#github-actions-云端试点2026-12-22)。
 
+> 再后续（2026-12-22 晚）：已交付可复用的 composite Action、默认 AI 模式与首次密钥预检；默认执行 **DeepSeek 静态审查 + Base/Head 双路动态验收**，并在第二个仓库完成跨仓验证。最新状态见文末[可复用 Action 与默认 AI 模式](#可复用-action-与默认-ai-模式2026-12-22-晚)。
+
 ## 结论
 
 - **基线通过**：5 个固定用例、46 条断言；两个独立沙箱均启动成功并销毁；门禁 `allow`、Check `success`、退出码 0。
@@ -118,3 +120,22 @@ Attention-helper 已接入 GitHub Actions 固定套件试点，代码位于 Atte
 - 已实测的云端环境问题：浏览器镜像首次拉取超过 SDK 30 秒创建请求超时，随后在工作流中于 `compare` 前预拉取 `project.json.image` 与 `opensandbox/execd:release-1.3.0`，问题消除；Action 依赖与 SandboxReview 引擎均按完整 SHA 固定。
 
 这是**固定套件试点的 GitHub Actions 工作流**，直接调用现有 SandboxReview CLI，不是 v2.1 设想的 `action.yml` 通用 Action，也没有 PR 评论、独立 Check/App 发布、审批、`sandboxreview:skip` 或 AI 探索。`pull_request` 触发已接线，但本轮通过 `workflow_dispatch` 与 `main` push 验证，未创建真实 PR。本地试点中“暂停后继续倒计时”的漏报仍是当前云端套件未覆盖的缺口。
+
+## 可复用 Action 与默认 AI 模式（2026-12-22 晚）
+
+上面记录的是第一轮固定套件试点；其后已落地可复用入口，供其他仓库只通过配置和 workflow 接入。
+
+- **Action 入口**：SandboxReview 根目录的 [`action.yml`](../../../action.yml) 与 `actions/run/`（preflight、staging、summary）。使用说明见 [其他仓库使用 SandboxReview GitHub Action](../../github-action.md)，starter workflow 见 [templates/github-action/sandboxreview.yml](../../../templates/github-action/sandboxreview.yml)。
+- **默认模式**：`review-mode: push` 执行 `push-check`：DeepSeek 静态审查 + Base/Head 固定双路动态验收。`review-mode: fixed` 只跑固定套件、无需密钥。当前 v0.1 要求配置里声明固定 `suite`。
+- **首次密钥**：`review-mode: push` 在启动沙箱/模型之前检查 `DEEPSEEK_API_KEY`；缺失时立即失败，并在运行摘要与错误注释中给出 Settings 链接、`gh secret set` 命令和 `fixed` 无密钥选项。密钥仍通过 repository secret 传入；不使用不安全的 `workflow_dispatch` 输入。
+- **受信配置与隔离**：Action 把 `.sandboxreview` 从 Base 提交解出，将仓库 checkout 复制到临时 `projects/<id>/repository`，改写 `repository` 指向该副本，再在临时 Ubuntu 运行器上启动 OpenSandbox。首次在 push/手动运行中新增配置而 Base 缺失时，仅非 PR 事件可临时使用 Head 配置 bootstrap。
+
+### 云端验证
+
+- **缺密钥预检**：Attention-helper run [51041314958](https://github.com/PlutoNebula/Attention-helper/actions/runs/51041314958) 在 12 秒内失败；未启动沙箱、未调用模型，并给出设置路径。配置 `DEEPSEEK_API_KEY` 后重跑。
+- **静态 + 双路动态**：Attention-helper run [51042774503](https://github.com/PlutoNebula/Attention-helper/actions/runs/51042774503) 成功；静态 `success`、动态 `passed`、5 用例 / 46 断言、约 2m27s，两侧沙箱回收，Artifact 含 `review.html`、`static.json` 与证据。
+- **跨仓 bootstrap**：新建独立仓库 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)，只添加 `.sandboxreview/`、starter workflow 和 `DEEPSEEK_API_KEY`。[首次 push](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51043571916) 成功；Base=Head，无 diff 所以静态跳过，双路动态通过。
+- **跨仓真实 diff**：同一 demo 的 [第二次 push](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51044049369)（`c9e61af` → `3ca9cc4`）成功；静态 `success`、无覆盖缺口，双路动态通过（1 用例 / 3 断言），约 1m8s。
+- **引擎修复**：GitHub runner 的 Node 22 Linux 上，Vue 组件解析器 `fs.readFileSync(0)` 触发 `EAGAIN`，导致 18 个 Vue 文件全部 `component_helper_failed`、静态阶段 `required_gap` 阻断；改用 `/dev/stdin` 后修复并验证。修复前的失败 run 为 [51041314958 attempt 2](https://github.com/PlutoNebula/Attention-helper/actions/runs/51041314958)，修复后为 [51042774503](https://github.com/PlutoNebula/Attention-helper/actions/runs/51042774503)。
+
+当前仍未实现：PR 评论、独立 Check/App 发布、审批、`sandboxreview:skip`、维护者命令和 AI 浏览器自主探索。Attention-helper 的“暂停后继续倒计时”漏报仍在；本地基线/回归的原始证据与复现补丁保留在上文。

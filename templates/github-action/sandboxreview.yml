@@ -1,7 +1,7 @@
 # Starter workflow for using SandboxReview from another repository.
 # 1. Copy this file to .github/workflows/sandboxreview.yml.
 # 2. Set project-id to the id in .sandboxreview/project.json.
-# 3. Pin the SandboxReview reference below to a full commit SHA (recommended).
+# 3. Update the full-SHA SandboxReview reference below when upgrading the Action.
 # 4. For the default review-mode=push, add a repository secret named DEEPSEEK_API_KEY.
 name: SandboxReview
 
@@ -43,7 +43,7 @@ jobs:
           persist-credentials: false
 
       - name: SandboxReview
-        uses: PlutoNebula/SandboxReview@<PINNED_SANDBOXREVIEW_SHA>
+        uses: PlutoNebula/SandboxReview@1e0fe1b730ec619d95217c2164b71906e0cceccf # action v0.1
         with:
           project-id: my-app
           base-sha: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha || github.sha }}

@@ -31,9 +31,7 @@ Action 从调用仓库的 Base 提交读取受信配置，**Base 和 Head 各启
 
    配置字段与本地项目相同，见 [项目接入](projects.md)。`repository` 字段可以保持仓库内使用的任意相对值：Action 会在隔离工作区中把它指向实际 checkout。`id` 必须与 workflow 里的 `project-id` 相同。
 
-2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把：
-   - `project-id: my-app` 改为配置中的 `id`；
-   - `PlutoNebula/SandboxReview@<PINNED_SANDBOXREVIEW_SHA>` 改为固定到完整 commit SHA（推荐）或发布 tag。
+2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把 `project-id: my-app` 改为配置中的 `id`。模板已把 Action 固定到本轮验证的完整 SHA `1e0fe1b730ec619d95217c2164b71906e0cceccf`；升级时请替换为新的完整 SHA。
 
 3. 首次部署时配置密钥（默认 `push` 模式必需）：
 
@@ -85,6 +83,12 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - 视觉模型独立凭据（`VISION_API_KEY`）尚未暴露为 Action 输入；若配置需要浏览器 AI 探索，使用 `push` 模式的 DeepSeek 通道仍需后续验证。
 - 当前是 v2.1 通用 Action 的最小落地；完整功能与验收项见 [v2.1 实施计划](plans/01-github-action-plan.md) 和 [联合验收清单](plans/02-implementation-and-acceptance.md)。
 
-## 与 Attention-helper 的关系
+## 已验证
 
-[Attention-helper](https://github.com/PlutoNebula/Attention-helper) 是本 Action 的首个消费者：它的 `.github/workflows/sandboxreview.yml` 调用本仓库的固定版本 Action，`.sandboxreview/` 保存配置和固定用例。试点记录见 [Attention-helper 试点报告](pilots/attention-helper/README.md)。
+- **Attention-helper**：未配置密钥时 [run 51041314958](https://github.com/PlutoNebula/Attention-helper/actions/runs/51041314958) 在 12 秒内被 preflight 阻止，未启动沙箱/模型；配置 `DEEPSEEK_API_KEY` 后 [run 51042774503](https://github.com/PlutoNebula/Attention-helper/actions/runs/51042774503) 完成 DeepSeek 静态审查 + 双路动态验收（静态 `success`，动态 `passed`，5 用例 / 46 断言，2m27s，两个沙箱回收）。
+- **独立示例仓库 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)**：只添加 `.sandboxreview/`、`.github/workflows/sandboxreview.yml` 与 `DEEPSEEK_API_KEY`，未修改 SandboxReview 代码。[首次 push](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51043571916) 完成 bootstrap 与双路动态；[真实 diff](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51044049369) 完成静态审查（`success`，无覆盖缺口）+ 双路动态（1 用例 / 3 断言通过）。
+- 本轮还修复了 Linux Node 22 runner 上 Vue 组件解析器读取 stdin 的 `EAGAIN` 问题（改用 `/dev/stdin`）；修复前 Attention-helper 的 18 个 Vue 文件全部 `component_helper_failed`，修复后无覆盖缺口。
+
+## 与 Attention-helper、示例仓库的关系
+
+[Attention-helper](https://github.com/PlutoNebula/Attention-helper) 是本 Action 的首个消费者，[sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo) 是跨仓最小示例。两者的 `.github/workflows/sandboxreview.yml` 调用本仓库的固定版本 Action，`.sandboxreview/` 保存配置和固定用例。试点记录见 [Attention-helper 试点报告](pilots/attention-helper/README.md)。
