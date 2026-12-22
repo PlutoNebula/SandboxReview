@@ -256,37 +256,65 @@ def build_comment(
     else:
         lines.append("- 无门禁阻断项")
 
+    sides = report.get("sides") or {}
+    if isinstance(sides, dict) and sides:
+        lines += ["", "### 环境与执行", ""]
+        for label, key in (("Base", "base"), ("Head", "head")):
+            side = sides.get(key) or {}
+            if not isinstance(side, dict):
+                continue
+            side_status = str(side.get("status") or "—")
+            error = side.get("error")
+            message = ""
+            if isinstance(error, dict):
+                etype = str(error.get("type") or "Error")
+                emsg = str(error.get("message") or "").strip()
+                message = f"{etype}: {emsg}" if emsg else etype
+            elif error:
+                message = text_value(error)
+            if message:
+                if len(message) > MAX_ERROR_CHARS:
+                    message = message[:MAX_ERROR_CHARS].rstrip() + "\n…（错误已截断）"
+                lines += [f"- {label}：`{side_status}` · 错误：", "", code_block(message), ""]
+            else:
+                lines.append(f"- {label}：`{side_status}`")
+
     failures = failure_details(report)
     if failures:
-        lines += ["", f"### 失败断言（{len(failures)}）", ""]
+        lines += ["", f"### 未通过断言（{len(failures)}）", ""]
         for result, assertion, assertion_id, base_step, head_step in failures[:MAX_DETAIL_ITEMS]:
             case_id = str(result.get("id") or "?")
             case_title = str(result.get("title") or "")
             status = str(assertion.get("status") or "failed")
             base_data = assertion.get("base") or {}
             head_data = assertion.get("head") or {}
-            expected = base_data.get("expected")
-            if expected is None:
-                expected = head_data.get("expected")
-            lines += [
-                f"#### `{case_id}` / `{assertion_id}` · `{status}`",
-                "",
-                f"- 用例：{case_title or '—'}",
-                f"- 预期：{inline(expected) if expected is not None else '—'}",
-            ]
-            for side, data, step in (("Base", base_data, base_step), ("Head", head_data, head_step)):
-                side_status = data.get("status") or "—"
-                actual = data.get("actual")
-                actual_text = inline(actual) if actual is not None else "—"
-                if data.get("actual_truncated"):
-                    actual_text += "（已截断）"
-                lines.append(f"- {side}：`{side_status}` · 实际 {actual_text}")
-                error = step.get("error")
-                if isinstance(error, str) and error.strip():
-                    clipped = error.strip()
-                    if len(clipped) > MAX_ERROR_CHARS:
-                        clipped = clipped[:MAX_ERROR_CHARS].rstrip() + "\n…（错误已截断）"
-                    lines += [f"- {side} 错误：", "", code_block(clipped), ""]
+            lines += [f"#### `{case_id}` / `{assertion_id}` · `{status}`", "", f"- 用例：{case_title or '—'}"]
+            if base_data or head_data:
+                expected = base_data.get("expected")
+                if expected is None:
+                    expected = head_data.get("expected")
+                lines.append(f"- 预期：{inline(expected) if expected is not None else '—'}")
+                for side, data, step in (("Base", base_data, base_step), ("Head", head_data, head_step)):
+                    side_status = data.get("status") or "—"
+                    actual = data.get("actual")
+                    actual_text = inline(actual) if actual is not None else "—"
+                    if data.get("actual_truncated"):
+                        actual_text += "（已截断）"
+                    lines.append(f"- {side}：`{side_status}` · 实际 {actual_text}")
+                    error = step.get("error")
+                    if isinstance(error, str) and error.strip():
+                        clipped = error.strip()
+                        if len(clipped) > MAX_ERROR_CHARS:
+                            clipped = clipped[:MAX_ERROR_CHARS].rstrip() + "\n…（错误已截断）"
+                        lines += [f"- {side} 错误：", "", code_block(clipped), ""]
+            else:
+                base_result = result.get("base") or {}
+                head_result = result.get("head") or {}
+                lines.append(
+                    f"- 执行状态：Base `{base_result.get('status') or '—'}` · "
+                    f"Head `{head_result.get('status') or '—'}`（未产生断言值）"
+                )
+            lines.append("")
             if len(lines) > MAX_COMMENT - 3000:
                 lines.append("…（其余失败详情已省略，请下载 Artifacts 查看完整报告）")
                 break
