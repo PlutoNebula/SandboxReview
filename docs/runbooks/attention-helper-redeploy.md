@@ -2,6 +2,8 @@
 
 本手册记录 2026-12-22 对 [Attention-helper](https://github.com/PlutoNebula/Attention-helper) 执行可复用 SandboxReview Action 重部署的步骤、验收与回滚方式。**这是幂等重部署，不重写 `main` 历史**；如需清空历史从头重建，见文末“清空式重建（破坏性，未执行）”。
 
+> 后续更新：starter workflow 已改为 prepare → review 两个 job。Base 已有 `.sandboxreview` 时 prepare 直接跳过；没有时由 prepare 读取 Base 文档并用 DeepSeek 生成候选配置（详见 [Action 接入文档](../github-action.md#原仓库还没有-sandboxreview-怎么办)）。本手册的 Attention-helper 重部署流程仍以 Base 已有配置为主；Attention-helper 的 prepare 跳过路径见 run 51068519449。
+
 ## 部署事实
 
 | 项目 | 值 |
@@ -132,7 +134,7 @@ gh run watch <RUN_ID> -R PlutoNebula/Attention-helper --exit-status
 | 现象 | 处置 |
 | --- | --- |
 | `review-mode=push requires the DEEPSEEK_API_KEY repository secret`，在十几秒内失败 | 按上面的 `gh secret set` / Settings 路径配置 secret；无需改 Action/workflow，重跑即可。此前 run 51041314958 已验证该路径不启动沙箱/模型 |
-| Base 缺少 `.sandboxreview/project.json` | PR 事件必须先把配置合并到 Base；push/手动运行中 Action 可在 Base 缺失时用 Head 配置 bootstrap |
+| Base 缺少 `.sandboxreview/project.json` | 两 job 模板的 prepare 会读取 Base 文档并自动生成候选配置后交给 review；已有但不完整的配置直接失败、不覆盖。生成失败时检查文档/密钥/生成日志，也可先手动补配置 |
 | 首次浏览器镜像拉取超时 | Action 已在比较前预拉取 `project.json.image` 与 `opensandbox/execd:release-1.3.0`；若仍失败，查看 `docker pull` 日志与镜像可达性 |
 | 静态审查 `component_helper_failed` / `required_gap static` | 确认 runner 上的组件解析器读取 stdin 使用 `/dev/stdin`（提交 `1e0fe1b`）；这是本次已修复的 Linux Node 22 问题 |
 | 回归门禁阻断 | 这是预期保护；查看 `report.json` 的 `gate.reasons` 与失败断言，修复 Head 后推新提交 |

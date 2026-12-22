@@ -140,3 +140,11 @@ Attention-helper 已接入 GitHub Actions 固定套件试点，代码位于 Atte
 - **引擎修复**：GitHub runner 的 Node 22 Linux 上，Vue 组件解析器 `fs.readFileSync(0)` 触发 `EAGAIN`，导致 18 个 Vue 文件全部 `component_helper_failed`、静态阶段 `required_gap` 阻断；改用 `/dev/stdin` 后修复并验证。修复前的失败 run 为 [51041314958 attempt 2](https://github.com/PlutoNebula/Attention-helper/actions/runs/51041314958)，修复后为 [51042774503](https://github.com/PlutoNebula/Attention-helper/actions/runs/51042774503)。
 
 当前仍未实现：PR 评论、独立 Check/App 发布、审批、`sandboxreview:skip`、维护者命令和 AI 浏览器自主探索。Attention-helper 的“暂停后继续倒计时”漏报仍在；本地基线/回归的原始证据与复现补丁保留在上文。
+
+### 自动生成 `.sandboxreview`（prepare job）
+
+在上述 Action 之上又增加了 prepare → review 两 job 模板：
+
+- Base 已有 `.sandboxreview`（Attention-helper 当前情况）：prepare 校验配置并跳过生成；[run 51068519449](https://github.com/PlutoNebula/Attention-helper/actions/runs/51068519449) 中输出 `auto-generation skipped`，review 通过。
+- Base 没有 `.sandboxreview`：prepare 读取 Base 的 README/文档，由 DeepSeek 生成 `project.json`、固定用例与 `GENERATED.md`，上传为 Artifact，review 通过 `generated-config` 使用它。独立 [sandboxreview-autogen-demo](https://github.com/PlutoNebula/sandboxreview-autogen-demo) 没有提交 `.sandboxreview`；[run 51069269204](https://github.com/PlutoNebula/sandboxreview-autogen-demo/actions/runs/51069269204) 的 prepare 9 秒生成配置，review 静态 `success` + 双路动态 `passed`（2 用例 / 4 断言）。
+- 生成提示词以 Base 文档为业务预期来源，源码仅用于启动与 selector 线索；要求需要账号的流程在用例内生成合成账号并注册（尚未在真实注册应用上完成端到端云端验证）。生成配置未经人工审核、不写入仓库；是否采用需查看 `GENERATED.md` 与 Artifact。

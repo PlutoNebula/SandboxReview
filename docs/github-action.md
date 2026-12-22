@@ -2,13 +2,13 @@
 
 [返回 SandboxReview](../README.md)
 
-SandboxReview 现在提供一个复合 GitHub Action（仓库根目录的 [`action.yml`](../action.yml)）。消费者仓库只需要：
+SandboxReview 现在提供一个复合 GitHub Action（仓库根目录的 [`action.yml`](../action.yml)）。消费者仓库需要：
 
-1. 准备 `.sandboxreview/project.json` 和固定浏览器用例；
-2. 添加一个 starter workflow；
-3. 为默认的 AI 模式配置 `DEEPSEEK_API_KEY` secret。
+1. 添加一个 starter workflow；
+2. 配置 `DEEPSEEK_API_KEY` secret；
+3. 如果有自己的 `.sandboxreview/project.json` 与固定用例，直接提交它们；**如果没有，workflow 里的 `prepare` job 会读取 Base 提交的 README/文档，用 DeepSeek 自动生成一套候选配置和固定用例**，再交给 `review` job 使用。
 
-Action 从调用仓库的 Base 提交读取受信配置，**Base 和 Head 各启动一个独立 OpenSandbox 沙箱**，运行同一套固定用例；默认模式还会执行 DeepSeek 静态审查。
+Action 优先使用 Base 提交中已有的 `.sandboxreview`；已有配置不会被覆盖。没有配置时生成 job 会产出 `sandboxreview-generated-config-<run_id>-<attempt>`，由 review job 消费。**Base 和 Head 各启动一个独立 OpenSandbox 沙箱**，运行同一套固定用例；默认模式还会执行 DeepSeek 静态审查。
 
 ## 默认行为
 
@@ -19,9 +19,11 @@ Action 从调用仓库的 Base 提交读取受信配置，**Base 和 Head 各启
 
 当前 v0.1 要求 `project.json` 声明固定 `suite`（例如 `tests/browser.json`）。`required_goals` / `read_pages` 驱动的 AI 浏览器探索仍属于后续 v2.1 演进范围，不在本版本的验收结论中。
 
+如果 Base 没有 `.sandboxreview`，请同时看“自动生成配置（prepare job）”：生成需要模型密钥；即使 review 使用 `fixed`，缺少配置时也需要先生成。
+
 ## 快速接入
 
-1. 在目标仓库准备配置和用例，例如：
+1. 可选：在目标仓库准备自己的配置和用例，例如：
 
    ```text
    .sandboxreview/
@@ -29,9 +31,9 @@ Action 从调用仓库的 Base 提交读取受信配置，**Base 和 Head 各启
      tests/browser.json
    ```
 
-   配置字段与本地项目相同，见 [项目接入](projects.md)。`repository` 字段可以保持仓库内使用的任意相对值：Action 会在隔离工作区中把它指向实际 checkout。`id` 必须与 workflow 里的 `project-id` 相同。
+   配置字段与本地项目相同，见 [项目接入](projects.md)。`repository` 字段可以保持仓库内使用的任意相对值：Action 会在隔离工作区中把它指向实际 checkout。`id` 必须与 workflow 里的 `project-id` 相同。**如果这个目录不存在，workflow 的 prepare job 会自动生成它，不需要提前手写。**
 
-2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把 `project-id: my-app` 改为配置中的 `id`。模板已把 Action 固定到本轮验证的完整 SHA `1e0fe1b730ec619d95217c2164b71906e0cceccf`；升级时请替换为新的完整 SHA。
+2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把两处 `project-id: my-app` 改为配置中的 `id`（没有配置时，这个 ID 会写入生成结果）。模板已把 Action 固定到完整 SHA `5649293cebda3add70a6bc574d3a15cc9eae0875`；升级时请替换为新的完整 SHA。
 
 3. 首次部署时配置密钥（默认 `push` 模式必需）：
 
@@ -58,57 +60,45 @@ Action 从调用仓库的 Base 提交读取受信配置，**Base 和 Head 各启
 
 GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 input 会进入运行元数据和日志。因此 Action 的“首次运行要求”是：
 
-- 默认 `push` 模式先执行 preflight；发现 `DEEPSEEK_API_KEY` 为空时，**在启动沙箱和调用模型之前立即失败**；
+- Base 没有 `.sandboxreview` 时，先由 prepare job 的 preflight 检查 `DEEPSEEK_API_KEY`；缺失时**在调用 DeepSeek 之前立即失败**，并在错误注释和运行摘要中给出设置页面链接、`gh secret set` 命令；
+- Base 已有 `.sandboxreview` 且 review 使用默认 `push` 模式时，review Action 的 preflight 同样在启动沙箱和调用模型之前检查密钥；
 - 在错误注释和运行摘要中输出设置页面链接、`gh secret set` 命令，以及改用 `fixed` 模式的无密钥选项；
 - 管理员存入 secret 后重跑即可，无需修改 Action 或 workflow。
 
 说明：
 
-- 一次完整接入建议流程：先加配置和 workflow，设置 `DEEPSEEK_API_KEY`，再运行。这样不会产生无密钥的失败记录。
-- 首次添加 `.sandboxreview` 的 push/手动运行，如果 Base 提交还没有配置，Action 会**仅在非 PR 事件**临时使用 Head 的配置作为 bootstrap，并打印说明；PR 事件仍要求 Base 已包含配置，避免 PR 自行放宽验收条件。
-- `fixed` 模式不需要密钥，适合本地/低成本验证；需要 AI 时显式使用默认的 `push` 模式。
+- 一次完整接入建议流程：添加 workflow → 设置 `DEEPSEEK_API_KEY` → 运行。这样不会产生无密钥的失败记录。
+- `fixed` 模式在 Base 已有 `.sandboxreview` 时不需要密钥；如果 Base 没有配置而需要自动生成，生成 job 仍需要密钥。
 
 ## 原仓库还没有 `.sandboxreview` 怎么办
 
-`.sandboxreview/` 是被测仓库自己的接入配置，不是 SandboxReview 自带的，也不会被 Action 自动猜测或生成。目标仓库需要先补上它，再接入 workflow。
+当前 starter workflow 已带 **prepare job**（位于 review 之前），所以原仓库不需要事先手写 `.sandboxreview`：
 
-最小目录：
+1. 添加 workflow、设置 `project-id` 与 `DEEPSEEK_API_KEY`，推荐先 push 到 `main`（首次没有配置时不存在 Base 配置；PR 添加 workflow 的触发取决于默认分支已有工作流）。
+2. prepare job 检查 **Base** 提交：
+   - 已有完整 `.sandboxreview/project.json` 与 `suite`：**跳过生成**，review 按原配置运行（Attention-helper 当前就是该路径）；
+   - 不存在配置：读取 Base 的 README 与其他文档（以及有限的源码摘录用于启动命令与 selector），调用 DeepSeek 生成 `project.json`、`tests/browser.json`、`GENERATED.md`，上传为 `sandboxreview-generated-config-<run_id>-<attempt>`；
+   - 已有 `.sandboxreview` 但不完整：直接失败，**不会覆盖**已有内容。
+3. review job 下载生成的配置并作为 `generated-config` 交给 Action；Base 已有配置时不下载，仍用 Base 配置。`.sandboxreview` 的必要性检查保留：最终必须有一份通过校验的 `project.json` 和固定 `suite`，生成结果也走同一校验。
+4. 生成规则以 **Base 文档中的业务预期**为准；源码只用于启动、路由和 selector 线索。文档没有定义的行为要写入 `unknowns`，不得编造断言。需要账号的流程要在用例内生成合成账号并完成注册（每个 case 使用独立账号，不依赖预置用户）。
+5. 生成配置是 **AI 候选，未经人工审核**，不写入 Git 仓库；它会随手写日志和 Artifact 保留。建议查看 `GENERATED.md` 与生成测试后，把认可的版本提交为 `.sandboxreview/`，后续运行便不再生成。
+6. 如果 prepare 失败（缺文档、模型不可用、生成结果未通过结构/步骤校验），workflow 会失败，不会悄悄退回手写配置。可从 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo) 或 Attention-helper 的 `.sandboxreview` 复制后手动修正。
 
-```text
-目标仓库/
-  .github/workflows/sandboxreview.yml   # 从 templates/github-action/ 复制
-  .sandboxreview/
-    project.json                        # 受测项目配置
-    tests/browser.json                  # 至少一个固定用例
-```
-
-- `project.json` 的 `id` 必须等于 workflow 的 `project-id`；`suite` 指向固定用例文件（当前 v0.1 必需）。
-- `services` 说明目标应用如何启动以及哪个 URL 表示就绪；`setup` 说明依赖安装/构建命令；这些命令都在 Playwright 沙箱内执行。
-- `repository` 字段不需要填写目标仓库的 GitHub 路径：Action 会把它改写为隔离工作区中的 checkout 路径。
-- 最小可运行示例见 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)（Node 状态页，只含一个固定用例）；更完整的 Vue + FastAPI 示例是 Attention-helper 的 [`.sandboxreview/project.json`](https://github.com/PlutoNebula/Attention-helper/blob/main/.sandboxreview/project.json) 和 [tests/browser.json](https://github.com/PlutoNebula/Attention-helper/blob/main/.sandboxreview/tests/browser.json)。
-
-首次接入顺序（重要）：
-
-1. 先在本地写好 `.sandboxreview`（从 demo 或 Attention-helper 复制后改服务命令、端口、标题与断言）。
-2. 把配置、固定用例和 starter workflow 一起提交到默认分支；首次接入推荐直接 push 到 `main`，或先把 onboarding PR 合并。**不要期待“添加配置的 PR”本身能立即通过**：Action 安全策略要求 PR 从 Base 读取配置，Base 还没有配置时会拒绝运行。
-3. 对首次接入的 `push` 或 `workflow_dispatch`，如果 Base 还没有配置，Action 会仅为这类非 PR 运行临时使用 Head 配置进行 bootstrap，并打印提示；之后 PR 必须等配置已在 Base 中。
-4. 设置 `DEEPSEEK_API_KEY` secret 后运行。只想先验证固定套件可把调用步骤的 `review-mode` 改为 `fixed`，不需要密钥。
-5. 第一次 PR 前先确认默认分支已有 `.sandboxreview`；之后 PR 修改配置不会在本轮生效，需要另行合并后重跑。
-
-如果目标仓库没有可用的健康检查 URL，也可以给浏览器验收一个已经能打开的页面作为 `ready`；至少准备一个“打开页面并核对标题/关键文本”的固定用例。
+生成能力的边界：它要求仓库有可读的 README/文档；固定用例的 selector 和启动配置仍可能猜错；复杂认证、业务状态和外部服务通常需要人工补充。当前云端验证覆盖的是无账号 Node demo 与 Attention-helper 的“已有配置跳过生成”路径；账号自动注册规则写入生成提示词，但尚未在真实注册应用上完成云端端到端验证。
 
 ## 安全边界
 
 - 只对同仓库、非草稿 PR 自动执行；fork PR 与草稿跳过。需要外部 PR 时，按 v2.1 计划的批准与环境机制另行接入。
-- `project.json` 与 `tests/` 从 `config-ref`（默认 Base）读取，PR 对配置的修改不会在本轮生效。
-- `DEEPSEEK_API_KEY` 只注入静态审查那一步的环境变量，不传给 OpenSandbox 容器、应用服务或安装步骤；示例 workflow 使用 repository secret 传递。
+- Base 已有 `.sandboxreview` 时，`project.json` 与 `tests/` 从 Base 读取，PR 对配置的修改不会在本轮生效。Base 没有配置时，生成 job 只读取 Base 的文档与源码，生成结果作为 Base 派生的候选配置使用；不会读取 PR 的 `.sandboxreview`。
+- `DEEPSEEK_API_KEY` 只注入自动生成步骤和静态审查步骤的环境变量，不传给 OpenSandbox 容器、应用服务或安装步骤；示例 workflow 使用 repository secret 传递。
+- AI 生成的配置和测试未经人工审核，可能遗漏文档行为或使用脆弱 selector；保留生成日志、`GENERATED.md` 与 Artifact，必要时先人工审阅再提交为 `.sandboxreview`。
 - Action 的依赖、引擎版本和镜像摘要应固定；运行时会在临时 GitHub 托管 runner 上启动 OpenSandbox，任务结束后停止 Server 容器。
 - 启用 AI 后，选中的 diff、源码片段与摘要会发送给 DeepSeek；请按仓库的数据边界使用。
 
 ## 当前限制
 
 - 没有自动 PR 评论、独立 Check 发布、GitHub App、审批、`sandboxreview:skip` 或维护者命令；job 自身即检查，结果通过摘要与 Artifacts 交付。
-- 需要自备 `.sandboxreview/project.json`、固定用例和镜像/服务启动配置；尚没有交互式配置向导。
+- 自动生成是候选配置：要求仓库有可读文档，依赖 DeepSeek；启动命令、selector 或业务预期可能猜错，仍需看生成报告并人工确认。账号自动注册规则已写入提示词，但尚未在真实注册应用上完成云端端到端验证。
 - 视觉模型独立凭据（`VISION_API_KEY`）尚未暴露为 Action 输入；若配置需要浏览器 AI 探索，使用 `push` 模式的 DeepSeek 通道仍需后续验证。
 - 当前是 v2.1 通用 Action 的最小落地；完整功能与验收项见 [v2.1 实施计划](plans/01-github-action-plan.md) 和 [联合验收清单](plans/02-implementation-and-acceptance.md)。
 
@@ -117,9 +107,11 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - **Attention-helper**：未配置密钥时 [run 51041314958](https://github.com/PlutoNebula/Attention-helper/actions/runs/51041314958) 在 12 秒内被 preflight 阻止，未启动沙箱/模型；配置 `DEEPSEEK_API_KEY` 后 [run 51042774503](https://github.com/PlutoNebula/Attention-helper/actions/runs/51042774503) 完成 DeepSeek 静态审查 + 双路动态验收（静态 `success`，动态 `passed`，5 用例 / 46 断言，2m27s，两个沙箱回收）。
 - **`pull_request` 触发**：Attention-helper [PR #2](https://github.com/PlutoNebula/Attention-helper/pull/2) 的 [run 51045232497](https://github.com/PlutoNebula/Attention-helper/actions/runs/51045232497) 通过，约 2m58s；该 PR 仅改文档，静态审查跳过，双路动态 5 用例 / 46 断言通过。
 - **独立示例仓库 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)**：只添加 `.sandboxreview/`、`.github/workflows/sandboxreview.yml` 与 `DEEPSEEK_API_KEY`，未修改 SandboxReview 代码。[首次 push](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51043571916) 完成 bootstrap 与双路动态；[真实 diff](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51044049369) 完成静态审查（`success`，无覆盖缺口）+ 双路动态（1 用例 / 3 断言通过）。
+- **无 `.sandboxreview` 自动生成**：独立仓库 [sandboxreview-autogen-demo](https://github.com/PlutoNebula/sandboxreview-autogen-demo) 未提交 `.sandboxreview`；[run 51069269204](https://github.com/PlutoNebula/sandboxreview-autogen-demo/actions/runs/51069269204) 的 prepare job 读取 Base 的 `README.md`，9 秒生成配置并上传 `sandboxreview-generated-config-...`；review job 使用生成配置完成静态 `success` + 双路动态 `passed`（2 用例 / 4 断言），两个沙箱回收，生成配置另存 Artifact。
+- **已有配置不覆盖**：Attention-helper 的 [run 51068519449](https://github.com/PlutoNebula/Attention-helper/actions/runs/51068519449) 中，prepare job 输出 `Base ... already has .sandboxreview/project.json; auto-generation skipped.`，review 静态 `success`、动态 `passed`。
 - 本轮还修复了 Linux Node 22 runner 上 Vue 组件解析器读取 stdin 的 `EAGAIN` 问题（改用 `/dev/stdin`）；修复前 Attention-helper 的 18 个 Vue 文件全部 `component_helper_failed`，修复后无覆盖缺口。
 - Attention-helper 的重部署与验收逐条步骤、失败处理和回滚见 [重部署运行手册](runbooks/attention-helper-redeploy.md)。
 
 ## 与 Attention-helper、示例仓库的关系
 
-[Attention-helper](https://github.com/PlutoNebula/Attention-helper) 是本 Action 的首个消费者，[sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo) 是跨仓最小示例。两者的 `.github/workflows/sandboxreview.yml` 调用本仓库的固定版本 Action，`.sandboxreview/` 保存配置和固定用例。试点记录见 [Attention-helper 试点报告](pilots/attention-helper/README.md)。
+[Attention-helper](https://github.com/PlutoNebula/Attention-helper) 是本 Action 的首个消费者；[sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo) 是提交了 `.sandboxreview` 的最小示例；[sandboxreview-autogen-demo](https://github.com/PlutoNebula/sandboxreview-autogen-demo) 故意不提交 `.sandboxreview`，用于验证 prepare job 的 AI 自动生成路径。三者都使用两 job 模板：prepare → review。试点记录见 [Attention-helper 试点报告](pilots/attention-helper/README.md)。
