@@ -371,7 +371,11 @@ def file_kind(path: str) -> str:
 
 
 def collect_context(repo: Path, base: str) -> dict:
-    listing = git(repo, "ls-tree", "-r", "--name-only", base).stdout.decode("utf-8", "replace").splitlines()
+    # core.quotePath would otherwise return non-ASCII documentation paths as
+    # C-style quoted strings and hide Chinese docs from the generator.
+    listing = git(
+        repo, "-c", "core.quotePath=false", "ls-tree", "-r", "--name-only", base
+    ).stdout.decode("utf-8", "replace").splitlines()
     files = [name for name in listing if name and file_kind(name) != "ignored"]
     docs: list[dict] = []
     manifests: list[dict] = []
@@ -429,6 +433,8 @@ Ground business expectations in README and other documentation. Do not treat cur
 Safety and scope:
 - Only local services on 127.0.0.1/localhost with explicit ports are allowed.
 - All commands run inside a fresh sandbox (Playwright image: Python 3.11, Node 18, npm, Chromium). Do not assume a pre-existing venv, host MySQL, or host credentials.
+- Only reference files and paths that actually appear in the supplied file tree. Never invent a requirements.txt, package script, directory, or executable that is not present. If required dependencies are not represented by an actual manifest, say so in unknowns and avoid a fabricated install command.
+- Include every service required for the primary user flow (for example both API backend and frontend); do not start only a frontend that proxies to an unstarted backend.
 - Tests run independently against Base and Head, each in a fresh sandbox and database. Never use real external accounts or secrets.
 - Do not assume pre-existing users or seeded data. When a documented flow needs an account, generate a synthetic account for each case (for example sr.<case-id>@example.com and a documented-length password) and include the registration steps inside that case. Do not share accounts between cases.
 - Do not use transient values such as current dates, random values, or ordered IDs. Use stable documented values.
