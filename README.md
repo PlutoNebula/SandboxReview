@@ -103,6 +103,6 @@ flowchart TD
 
 运行 `uv run --locked api_server.py` 启动本地 FastAPI 和 SQLite 任务队列，打开[双版本对照页](http://127.0.0.1:8000/regressions)或 [API 文档](http://127.0.0.1:8000/docs)。
 
-GitHub Push 事件触发增量审查与双版本验收，PR 事件运行固定用例对比。配置 GitHub App 后，结果可写回对应 Head 提交的 Check。复用 Action 还支持把失败详情作为 commit comment 发布到 Head commit，并在重跑时原地更新。
+GitHub Push 事件触发增量审查与双版本验收，PR 事件运行固定用例对比。配置 GitHub App 后，结果可写回对应 Head 提交的 Check。复用 Action 还支持把失败详情作为 commit comment 发布到 Head commit（重跑原地更新），并发布带详情链接的 commit status。
 
 [项目配置与用例](docs/projects.md) · [Diff 与 PR 复核](docs/git.md) · [门禁策略](docs/regression-gate.md) · [任务与归档](docs/operations.md) · [其他仓库使用 GitHub Action](docs/github-action.md) · [完整流程图 PDF](docs/workflow.pdf)
