@@ -31,6 +31,7 @@ def main() -> int:
         f"- 模式：`{mode}`",
         f"- Base：`{base}`",
         f"- Head：`{head}`",
+        f"- 配置来源：`{'AI 自动生成（Base 无 .sandboxreview）' if os.environ.get('SBR_CONFIG_SOURCE') == 'generated' else '仓库 .sandboxreview'}`",
         f"- 运行日志：{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
         f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/{os.environ.get('GITHUB_RUN_ID', '')}",
         "",

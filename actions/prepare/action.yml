@@ -1,0 +1,57 @@
+name: SandboxReview Prepare
+description: Detect .sandboxreview at Base, or generate a starter config and fixed suite from Base documentation with DeepSeek.
+author: PlutoNebula
+
+inputs:
+  project-id:
+    description: Project ID to assign to generated configuration.
+    required: true
+  base-sha:
+    description: Full Base commit SHA. Defaults from the GitHub event.
+    required: false
+    default: ""
+  head-sha:
+    description: Full Head commit SHA. Defaults from the GitHub event.
+    required: false
+    default: ""
+  config-dir:
+    description: Directory checked for an existing trusted .sandboxreview config at Base.
+    required: false
+    default: .sandboxreview
+  generated-dir:
+    description: Workspace-relative directory for AI-generated configuration when Base has none.
+    required: false
+    default: .sandboxreview-generated
+  deepseek-api-key:
+    description: DeepSeek API key required only when Base has no .sandboxreview config and generation is needed.
+    required: false
+    default: ""
+
+outputs:
+  generated:
+    description: "'true' when Base had no config and a generated config was written."
+    value: ${{ steps.prepare.outputs.generated }}
+  config-dir:
+    description: Path to the generated config directory when generated=true.
+    value: ${{ steps.prepare.outputs.config-dir }}
+  base-sha:
+    description: Resolved Base commit.
+    value: ${{ steps.prepare.outputs.base-sha }}
+  head-sha:
+    description: Resolved Head commit.
+    value: ${{ steps.prepare.outputs.head-sha }}
+
+runs:
+  using: composite
+  steps:
+    - name: Detect or generate SandboxReview config
+      id: prepare
+      shell: bash
+      env:
+        SBR_PROJECT_ID: ${{ inputs.project-id }}
+        BASE_SHA_INPUT: ${{ inputs.base-sha }}
+        HEAD_SHA_INPUT: ${{ inputs.head-sha }}
+        SBR_CONFIG_DIR: ${{ inputs.config-dir }}
+        SBR_GENERATED_DIR: ${{ inputs.generated-dir }}
+        DEEPSEEK_API_KEY: ${{ inputs.deepseek-api-key }}
+      run: python3 "${{ github.action_path }}/prepare.py"

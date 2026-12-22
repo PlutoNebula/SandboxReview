@@ -153,8 +153,20 @@ def main() -> int:
                 f"{label} {revision} is not available in the checkout. "
                 "Use actions/checkout with fetch-depth: 0 and make sure the commit is reachable."
             )
+    generated_value = os.environ.get("SBR_GENERATED_CONFIG", "").strip()
+    generated_path: Path | None = None
+    if generated_value:
+        try:
+            generated_relative = validate_config_dir(generated_value)
+        except ValueError as exc:
+            return error(f"generated-config: {exc}")
+        generated_path = (workspace / generated_relative).resolve()
+        if workspace not in generated_path.parents:
+            return error("generated-config must stay inside the repository checkout")
+        if not (generated_path / "project.json").is_file():
+            return error("generated-config directory does not contain project.json")
     manifest = f"{config_ref}:{config_dir}/project.json"
-    if git(workspace, "cat-file", "-e", manifest, check=False).returncode != 0:
+    if not generated_value and git(workspace, "cat-file", "-e", manifest, check=False).returncode != 0:
         # Bootstrap convenience for a push/manual run that introduces .sandboxreview for
         # the first time. Pull requests must wait for the config to be merged first.
         name = os.environ.get("GITHUB_EVENT_NAME", "")
@@ -184,8 +196,12 @@ def main() -> int:
     project_dir.mkdir(parents=True)
 
     try:
-        payload = git(workspace, "archive", config_ref, "--", config_dir).stdout
-        extract_config(payload, config_dir, project_dir)
+        if generated_path is not None:
+            shutil.copytree(generated_path, project_dir, dirs_exist_ok=True)
+            print(f"Using AI-generated config from {generated_path} (Base had no trusted config).")
+        else:
+            payload = git(workspace, "archive", config_ref, "--", config_dir).stdout
+            extract_config(payload, config_dir, project_dir)
         repo_dir.mkdir()
         shutil.copytree(workspace, repo_dir, symlinks=True, dirs_exist_ok=True)
     except (OSError, ValueError, tarfile.TarError, subprocess.SubprocessError) as exc:
@@ -219,6 +235,7 @@ def main() -> int:
         "SBR_HEAD_SHA": head,
         "SBR_CONFIG_REF": config_ref,
         "SBR_PROJECT_DIR": str(project_dir),
+        "SBR_CONFIG_SOURCE": "generated" if generated_path is not None else "repository",
     }
     (work / "stage.env").write_text(
         "".join(f"{key}={shlex.quote(value)}\n" for key, value in values.items()),

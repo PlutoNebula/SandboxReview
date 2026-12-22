@@ -17,6 +17,10 @@ inputs:
     description: Trusted commit used for project.json and tests/. Defaults to base-sha.
     required: false
     default: ""
+  generated-config:
+    description: Workspace-relative directory containing an AI-generated project.json and tests/. When set, it replaces the Base .sandboxreview config.
+    required: false
+    default: ""
   base-sha:
     description: Full Base commit SHA. Defaults from the GitHub event or head-sha.
     required: false
@@ -83,6 +87,7 @@ runs:
         CONFIG_REF_INPUT: ${{ inputs.config-ref }}
         SBR_PROJECT_ID: ${{ inputs.project-id }}
         SBR_CONFIG_DIR: ${{ inputs.config-dir }}
+        SBR_GENERATED_CONFIG: ${{ inputs.generated-config }}
         SBR_WORK: ${{ runner.temp }}/sandboxreview-action
       run: python3 "${{ github.action_path }}/actions/run/stage.py"
 
