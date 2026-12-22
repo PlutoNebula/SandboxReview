@@ -41,6 +41,14 @@ inputs:
     description: Retention for review artifacts.
     required: false
     default: "14"
+  commit-comment:
+    description: "Post a detailed commit comment from the report: off, failure (only failed reviews), or always. Reruns update an existing comment in place."
+    required: false
+    default: "off"
+  github-token:
+    description: "Token used to create/update commit comments. Pass github.token or secrets.GITHUB_TOKEN; requires contents: write when commit-comment is enabled."
+    required: false
+    default: ""
 
 outputs:
   base-sha:
@@ -195,6 +203,7 @@ runs:
 
     - name: Upload review reports
       if: always()
+      id: upload-reports
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
         name: sandboxreview-${{ github.run_id }}-${{ github.run_attempt }}
@@ -215,6 +224,26 @@ runs:
           . "$SBR_WORK/stage.env"
         fi
         python3 "${{ github.action_path }}/actions/run/summary.py"
+
+    - name: Publish commit comment
+      if: always()
+      shell: bash
+      env:
+        SBR_WORK: ${{ runner.temp }}/sandboxreview-action
+        SBR_PROJECT_ID: ${{ inputs.project-id }}
+        SBR_REVIEW_MODE: ${{ inputs.review-mode }}
+        SBR_COMMIT_COMMENT: ${{ inputs.commit-comment }}
+        SBR_GITHUB_TOKEN: ${{ inputs.github-token }}
+        SBR_ARTIFACT_URL: ${{ steps.upload-reports.outputs.artifact-url }}
+        SBR_ARTIFACT_NAME: sandboxreview-${{ github.run_id }}-${{ github.run_attempt }}
+        BASE_SHA_INPUT: ${{ inputs.base-sha }}
+        HEAD_SHA_INPUT: ${{ inputs.head-sha }}
+      run: |
+        set -euo pipefail
+        if [[ -f "$SBR_WORK/stage.env" ]]; then
+          . "$SBR_WORK/stage.env"
+        fi
+        python3 "${{ github.action_path }}/actions/run/comment.py"
 
     - name: Stop OpenSandbox server
       if: always()
