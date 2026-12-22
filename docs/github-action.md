@@ -89,6 +89,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - **`pull_request` 触发**：Attention-helper [PR #2](https://github.com/PlutoNebula/Attention-helper/pull/2) 的 [run 51045232497](https://github.com/PlutoNebula/Attention-helper/actions/runs/51045232497) 通过，约 2m58s；该 PR 仅改文档，静态审查跳过，双路动态 5 用例 / 46 断言通过。
 - **独立示例仓库 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)**：只添加 `.sandboxreview/`、`.github/workflows/sandboxreview.yml` 与 `DEEPSEEK_API_KEY`，未修改 SandboxReview 代码。[首次 push](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51043571916) 完成 bootstrap 与双路动态；[真实 diff](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51044049369) 完成静态审查（`success`，无覆盖缺口）+ 双路动态（1 用例 / 3 断言通过）。
 - 本轮还修复了 Linux Node 22 runner 上 Vue 组件解析器读取 stdin 的 `EAGAIN` 问题（改用 `/dev/stdin`）；修复前 Attention-helper 的 18 个 Vue 文件全部 `component_helper_failed`，修复后无覆盖缺口。
+- Attention-helper 的重部署与验收逐条步骤、失败处理和回滚见 [重部署运行手册](runbooks/attention-helper-redeploy.md)。
 
 ## 与 Attention-helper、示例仓库的关系
 
