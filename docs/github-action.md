@@ -105,10 +105,10 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 ## 已验证
 
 - **Attention-helper**：未配置密钥时 [run 51041314958](https://github.com/PlutoNebula/Attention-helper/actions/runs/51041314958) 在 12 秒内被 preflight 阻止，未启动沙箱/模型；配置 `DEEPSEEK_API_KEY` 后 [run 51042774503](https://github.com/PlutoNebula/Attention-helper/actions/runs/51042774503) 完成 DeepSeek 静态审查 + 双路动态验收（静态 `success`，动态 `passed`，5 用例 / 46 断言，2m27s，两个沙箱回收）。
-- **`pull_request` 触发**：Attention-helper [PR #2](https://github.com/PlutoNebula/Attention-helper/pull/2) 的 [run 51045232497](https://github.com/PlutoNebula/Attention-helper/actions/runs/51045232497) 通过，约 2m58s；该 PR 仅改文档，静态审查跳过，双路动态 5 用例 / 46 断言通过。
+- **`pull_request` 触发**：Attention-helper [PR #2](https://github.com/PlutoNebula/Attention-helper/pull/2) 刷新到两 job 模板后的 [run 51070193055](https://github.com/PlutoNebula/Attention-helper/actions/runs/51070193055) 通过，约 3m14s；prepare 发现 Base 已有配置（6s 跳过生成），该 PR 仅改文档，静态审查跳过，双路动态 5 用例 / 46 断言通过。
 - **独立示例仓库 [sandboxreview-demo](https://github.com/PlutoNebula/sandboxreview-demo)**：只添加 `.sandboxreview/`、`.github/workflows/sandboxreview.yml` 与 `DEEPSEEK_API_KEY`，未修改 SandboxReview 代码。[首次 push](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51043571916) 完成 bootstrap 与双路动态；[真实 diff](https://github.com/PlutoNebula/sandboxreview-demo/actions/runs/51044049369) 完成静态审查（`success`，无覆盖缺口）+ 双路动态（1 用例 / 3 断言通过）。
 - **无 `.sandboxreview` 自动生成**：独立仓库 [sandboxreview-autogen-demo](https://github.com/PlutoNebula/sandboxreview-autogen-demo) 未提交 `.sandboxreview`；[run 51069269204](https://github.com/PlutoNebula/sandboxreview-autogen-demo/actions/runs/51069269204) 的 prepare job 读取 Base 的 `README.md`，9 秒生成配置并上传 `sandboxreview-generated-config-...`；review job 使用生成配置完成静态 `success` + 双路动态 `passed`（2 用例 / 4 断言），两个沙箱回收，生成配置另存 Artifact。
-- **已有配置不覆盖**：Attention-helper 的 [run 51068519449](https://github.com/PlutoNebula/Attention-helper/actions/runs/51068519449) 中，prepare job 输出 `Base ... already has .sandboxreview/project.json; auto-generation skipped.`，review 静态 `success`、动态 `passed`。
+- **已有配置不覆盖**：Attention-helper 的 [run 51069793995](https://github.com/PlutoNebula/Attention-helper/actions/runs/51069793995) 中，prepare job 输出 `already has .sandboxreview/project.json; auto-generation skipped.`，review 静态 `success`、动态 `passed`（约 2m56s）。
 - 本轮还修复了 Linux Node 22 runner 上 Vue 组件解析器读取 stdin 的 `EAGAIN` 问题（改用 `/dev/stdin`）；修复前 Attention-helper 的 18 个 Vue 文件全部 `component_helper_failed`，修复后无覆盖缺口。
 - Attention-helper 的重部署与验收逐条步骤、失败处理和回滚见 [重部署运行手册](runbooks/attention-helper-redeploy.md)。
 
