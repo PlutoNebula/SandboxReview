@@ -1,0 +1,23 @@
+{
+  "cases": [
+    {
+      "id": "health",
+      "title": "健康检查接口返回 ok",
+      "steps": [
+        {"id": "open-health", "action": "goto", "target": "/api/v1/health"},
+        {"id": "health-status", "action": "response", "method": "GET", "target": "/api/v1/health", "field": "$status", "value": 200},
+        {"id": "health-body", "action": "response", "method": "GET", "target": "/api/v1/health", "field": "status", "value": "ok"}
+      ]
+    },
+    {
+      "id": "regressions-ui",
+      "title": "Web 回归验收页面可打开并显示操作入口",
+      "steps": [
+        {"id": "open-regressions", "action": "goto", "target": "/regressions"},
+        {"id": "page-title", "action": "text", "target": "h1", "value": "Web 回归验收"},
+        {"id": "submit-button", "action": "text", "target": "button:has-text(\"提交对比\")", "value": "提交对比"},
+        {"id": "project-field", "action": "text", "target": "label:has-text(\"项目\")", "value": "项目", "match": "contains"}
+      ]
+    }
+  ]
+}

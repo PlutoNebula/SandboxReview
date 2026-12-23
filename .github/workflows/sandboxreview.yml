@@ -1,0 +1,134 @@
+# Starter workflow for using SandboxReview from another repository.
+# 1. Copy this file to .github/workflows/sandboxreview.yml.
+# 2. Set project-id to the id in .sandboxreview/project.json.
+# 3. Update the full-SHA SandboxReview references below when upgrading.
+# 4. For the default review-mode=push, add a repository secret named DEEPSEEK_API_KEY.
+#
+# The prepare job checks .sandboxreview at the Base commit. If it is missing,
+# DeepSeek reads Base README/docs and generates a starter config + fixed suite;
+# the review job consumes that generated config. Existing config is never overwritten.
+# The review job posts the report to the PR conversation (pr-comment: always),
+# a detailed commit comment on failure (commit-comment: failure), and a commit
+# status with a details link on every run (commit-status: always).
+name: SandboxReview
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      base_sha:
+        description: "Base commit (40-character SHA). Defaults to head_sha."
+        required: false
+        type: string
+      head_sha:
+        description: "Head commit (40-character SHA). Defaults to the dispatched commit."
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandboxreview-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  prepare:
+    name: SandboxReview prepare
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    outputs:
+      generated: ${{ steps.prepare.outputs.generated }}
+    steps:
+      - name: Check out target at Head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect or generate SandboxReview config
+        id: prepare
+        uses: PlutoNebula/SandboxReview/actions/prepare@5db764ee8717481fe6f5de7d46facaf72188b0ce
+        with:
+          project-id: sandboxreview
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha || github.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
+          deepseek-api-key: ${{ secrets.DEEPSEEK_API_KEY }}
+
+      - name: Preflight generated config
+        if: steps.prepare.outputs.generated == 'true'
+        uses: PlutoNebula/SandboxReview@5db764ee8717481fe6f5de7d46facaf72188b0ce
+        with:
+          project-id: sandboxreview
+          generated-config: ${{ steps.prepare.outputs.config-dir }}
+          base-sha: ${{ steps.prepare.outputs.base-sha }}
+          head-sha: ${{ steps.prepare.outputs.head-sha }}
+          review-mode: fixed
+          preflight-only: true
+          preflight-repairs: 2
+          deepseek-api-key: ${{ secrets.DEEPSEEK_API_KEY }}
+
+      - name: Upload generated config
+        if: steps.prepare.outputs.generated == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandboxreview-generated-config-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.prepare.outputs.config-dir }}
+          include-hidden-files: true
+          retention-days: 14
+
+  review:
+    name: SandboxReview
+    needs: prepare
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft) }}
+    # contents: write for commit comments, statuses: write for commit statuses,
+    # pull-requests/issues: write for PR conversation comments. Remove any
+    # permission whose feature you disable.
+    permissions:
+      contents: write
+      statuses: write
+      pull-requests: write
+      issues: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Check out target at Head
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download generated SandboxReview config
+        if: needs.prepare.outputs.generated == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sandboxreview-generated-config-${{ github.run_id }}-${{ github.run_attempt }}
+          path: sandboxreview-generated-config
+
+      - name: SandboxReview
+        uses: PlutoNebula/SandboxReview@5db764ee8717481fe6f5de7d46facaf72188b0ce
+        with:
+          project-id: sandboxreview
+          generated-config: ${{ needs.prepare.outputs.generated == 'true' && 'sandboxreview-generated-config' || '' }}
+          base-sha: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha || github.sha }}
+          head-sha: ${{ github.event.pull_request.head.sha || inputs.head_sha || github.sha }}
+          # push = static AI review + fixed Base/Head browser acceptance (needs DEEPSEEK_API_KEY)
+          # fixed = fixed Base/Head browser acceptance only (no model calls)
+          review-mode: push
+          deepseek-api-key: ${{ secrets.DEEPSEEK_API_KEY }}
+          # Publish detailed failure details on the Head commit. Use always to
+          # also post pass summaries, or off to disable commit comments.
+          commit-comment: failure
+          # Publish the full report in the PR conversation (updated in place on
+          # reruns). Use failure to only comment on failed reviews.
+          pr-comment: always
+          # Short commit status (success/failure) with a details link: the
+          # PR comment when present, otherwise the commit comment or run URL.
+          commit-status: always
+          github-token: ${{ github.token }}

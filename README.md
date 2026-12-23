@@ -132,6 +132,8 @@ uv run --locked api_server.py
 
 根目录的 [`action.yml`](action.yml) 是 composite Action；[starter workflow](templates/github-action/sandboxreview.yml) 提供 `prepare → review` 两个 job，可直接复制到其他仓库。
 
+SandboxReview 自身也使用同一模板自检：[`.github/workflows/sandboxreview.yml`](.github/workflows/sandboxreview.yml) 调用本 Action，[`.sandboxreview/`](.sandboxreview/README.md) 配置本地 `api_server.py` 的健康接口与 `/regressions` 页面固定用例。
+
 ### 接入步骤
 
 1. 复制 [templates/github-action/sandboxreview.yml](templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把 `project-id: my-app` 改为项目 ID。
@@ -216,6 +218,7 @@ flowchart TD
 | --- | --- |
 | [`compare_projects.py`](compare_projects.py)、[`file_agent.py`](file_agent.py)、[`api_server.py`](api_server.py) | 双版本 / Agent / FastAPI 入口 |
 | [`action.yml`](action.yml)、[`actions/`](actions/)、[`templates/github-action/`](templates/github-action/) | 可复用 Action、配置生成与预检修复、报告发布（PR/commit/status）、starter workflow |
+| [`.sandboxreview/`](.sandboxreview/README.md)、[`.github/workflows/sandboxreview.yml`](.github/workflows/sandboxreview.yml) | SandboxReview 自身的自检配置、固定用例与安装的 Action 工作流 |
 | [`agent_platform/static/`](agent_platform/static/) | 文件分类、Diff、AST/Tree-sitter 关系分析、引用核验、增量审查 |
 | [`agent_platform/sandbox/`](agent_platform/sandbox/)、[`execution/`](agent_platform/execution/)、[`dynamic/`](agent_platform/dynamic/) | OpenSandbox 生命周期、运行时、服务启动、Playwright 固定探针、AI 视觉执行 |
 | [`agent_platform/reporting/`](agent_platform/reporting/) | 断言对齐、证据校验、门禁、Markdown/JSON、离线回放 HTML |

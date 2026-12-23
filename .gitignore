@@ -9,7 +9,10 @@ sandbox_sessions/
 /reports/
 # Generated local diagrams may contain case studies. Publish reviewed copies from docs/.
 /output/pdf/
-/.sandboxreview/
+# Local symbol index/publish state; the self-review config under .sandboxreview/ is tracked.
+/.sandboxreview/*.sqlite3
+/.sandboxreview/publish/
+/.sandboxreview/workflow-public-preview.png
 .env
 .env.*
 !.env.example

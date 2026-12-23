@@ -1,0 +1,60 @@
+{
+  "id": "sandboxreview",
+  "name": "SandboxReview",
+  "repository": "projects/sandboxreview/repository",
+  "description": "SandboxReview 自身的本地 FastAPI 验收入口：提供健康检查接口和 Web 回归验收页面。",
+  "description_file": "README.md",
+  "image": "sandbox-registry.cn-zhangjiakou.cr.aliyuncs.com/opensandbox/playwright@sha256:eaa19eb83afdb52b5216b699acdc23946cddffc29f2baefc5c52d7ebd952ed2d",
+  "runtime": "python",
+  "browser_url": "http://127.0.0.1:8000/regressions",
+  "suite": "tests/browser.json",
+  "max_cases": 3,
+  "max_steps": 16,
+  "test_seconds": 240,
+  "ttl_seconds": 900,
+  "setup": [
+    {
+      "argv": [
+        "python3",
+        "-m",
+        "pip",
+        "install",
+        "--disable-pip-version-check",
+        "--no-cache-dir",
+        "--target",
+        "/tmp/sandboxreview-deps",
+        "defusedxml==0.7.1",
+        "fastapi==0.135.4",
+        "httpx==0.28.1",
+        "keyring==25.7.0",
+        "opensandbox==1.3.0",
+        "pathspec==0.12.1",
+        "pydantic>=2.12,<3",
+        "pyjwt[crypto]>=2.10,<3",
+        "tree-sitter==0.25.2",
+        "tree-sitter-typescript==0.23.2",
+        "uvicorn==0.41.0"
+      ],
+      "cwd": ".",
+      "seconds": 240
+    }
+  ],
+  "services": [
+    {
+      "id": "api",
+      "argv": [
+        "env",
+        "PYTHONPATH=/tmp/sandboxreview-deps:.",
+        "python3",
+        "api_server.py",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "8000"
+      ],
+      "cwd": ".",
+      "seconds": 60,
+      "ready": "http://127.0.0.1:8000/api/v1/health"
+    }
+  ]
+}
