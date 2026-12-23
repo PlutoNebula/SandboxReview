@@ -247,6 +247,7 @@ flowchart TD
 - **本地双版本固定套件**：Attention-helper 5 个用例、46 条断言。停止计时器回归被 `timer_reset` 检出（Base `25:00` → Head `24:58`）；暂停后继续倒计时的回归因缺少限时采样而**漏报**，已知缺口保留在 [试点记录](docs/pilots/attention-helper/README.md)。因此 `passed` 不能视为所有行为都已验证。
 - **GitHub Action 的固定套件门禁**：在 Attention-helper 上，错误 PR #4 被 `timer_reset` 阻断，修复 PR #5 通过；PR 评论、commit comment、commit status 均正常工作（详见 [docs/github-action.md](docs/github-action.md#已验证)）。
 - **配置自动生成与预检**：已验证无 `.sandboxreview` 时的 Base 文档生成、Base=Head 沙箱预检、日志反馈自动修复与失败即止；同时验证了生成配置在复杂应用上仍可能因缺少依赖/数据库 setup 而失败，此时不会进入 review 或产生 `required_gap` 验收报告。
+- **Self-hosting**：本仓库的 [自检工作流](.github/workflows/sandboxreview.yml) 首次 [run 51288139148](https://github.com/PlutoNebula/SandboxReview/actions/runs/51288139148) 通过：首次提交配置使用 Head 配置 bootstrap；静态 `success`（3 条 `unverified_findings` warning），双版本动态 `passed`（2 用例 / 5 断言），commit status `sandboxreview/sandboxreview` 为 `success`。
 
 ### 当前边界
 
