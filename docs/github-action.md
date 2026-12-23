@@ -33,7 +33,7 @@ Action 优先使用 Base 提交中已有的 `.sandboxreview`；已有配置不�
 
    配置字段与本地项目相同，见 [项目接入](projects.md)。`repository` 字段可以保持仓库内使用的任意相对值：Action 会在隔离工作区中把它指向实际 checkout。`id` 必须与 workflow 里的 `project-id` 相同。**如果这个目录不存在，workflow 的 prepare job 会自动生成它，不需要提前手写。**
 
-2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把两处 `project-id: my-app` 改为配置中的 `id`（没有配置时，这个 ID 会写入生成结果）。模板已把 Action 固定到完整 SHA `329d7364262b111d2649c850c30e0e35d41c0a87`；升级时请替换为新的完整 SHA。
+2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把两处 `project-id: my-app` 改为配置中的 `id`（没有配置时，这个 ID 会写入生成结果）。模板已把 Action 固定到完整 SHA `5db764ee8717481fe6f5de7d46facaf72188b0ce`；升级时请替换为新的完整 SHA。
 
    模板的 `review` job 默认给 `contents: write`、`statuses: write`、`pull-requests: write`、`issues: write` 并传 `github-token: ${{ github.token }}`：`pr-comment: always` 把报告发到 PR 评论区并在重跑时更新；`commit-comment: failure` 只在验收失败时发 commit 评论；`commit-status: always` 每次发布短 commit status。若不需要这些功能，删除对应输入与权限并降回 `contents: read`。
 

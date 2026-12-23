@@ -53,7 +53,7 @@ jobs:
 
       - name: Detect or generate SandboxReview config
         id: prepare
-        uses: PlutoNebula/SandboxReview/actions/prepare@329d7364262b111d2649c850c30e0e35d41c0a87
+        uses: PlutoNebula/SandboxReview/actions/prepare@5db764ee8717481fe6f5de7d46facaf72188b0ce
         with:
           project-id: my-app
           base-sha: ${{ github.event.pull_request.base.sha || github.event.before || inputs.base_sha || github.sha }}
@@ -62,7 +62,7 @@ jobs:
 
       - name: Preflight generated config
         if: steps.prepare.outputs.generated == 'true'
-        uses: PlutoNebula/SandboxReview@329d7364262b111d2649c850c30e0e35d41c0a87
+        uses: PlutoNebula/SandboxReview@5db764ee8717481fe6f5de7d46facaf72188b0ce
         with:
           project-id: my-app
           generated-config: ${{ steps.prepare.outputs.config-dir }}
@@ -112,7 +112,7 @@ jobs:
           path: sandboxreview-generated-config
 
       - name: SandboxReview
-        uses: PlutoNebula/SandboxReview@329d7364262b111d2649c850c30e0e35d41c0a87
+        uses: PlutoNebula/SandboxReview@5db764ee8717481fe6f5de7d46facaf72188b0ce
         with:
           project-id: my-app
           generated-config: ${{ needs.prepare.outputs.generated == 'true' && 'sandboxreview-generated-config' || '' }}
