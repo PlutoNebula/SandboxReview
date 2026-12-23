@@ -45,6 +45,10 @@ inputs:
     description: "Post a detailed commit comment from the report: off, failure (only failed reviews), or always. Reruns update an existing comment in place."
     required: false
     default: "off"
+  pr-comment:
+    description: "Post the detailed report to the pull request conversation: off, failure (only failed reviews), or always. Reruns update an existing comment in place. Requires pull-requests: write."
+    required: false
+    default: "off"
   commit-status:
     description: "Post a commit status with a short summary and details link: off, failure (only failed reviews), or always. Requires statuses: write and github-token."
     required: false
@@ -274,6 +278,27 @@ runs:
         fi
         python3 "${{ github.action_path }}/actions/run/comment.py"
 
+    - name: Publish PR comment
+      if: ${{ always() && inputs.preflight-only != 'true' }}
+      id: publish-pr-comment
+      shell: bash
+      env:
+        SBR_WORK: ${{ runner.temp }}/sandboxreview-action
+        SBR_PROJECT_ID: ${{ inputs.project-id }}
+        SBR_REVIEW_MODE: ${{ inputs.review-mode }}
+        SBR_PR_COMMENT: ${{ inputs.pr-comment }}
+        SBR_GITHUB_TOKEN: ${{ inputs.github-token }}
+        SBR_ARTIFACT_URL: ${{ steps.upload-reports.outputs.artifact-url }}
+        SBR_ARTIFACT_NAME: sandboxreview-${{ github.run_id }}-${{ github.run_attempt }}
+        BASE_SHA_INPUT: ${{ inputs.base-sha }}
+        HEAD_SHA_INPUT: ${{ inputs.head-sha }}
+      run: |
+        set -euo pipefail
+        if [[ -f "$SBR_WORK/stage.env" ]]; then
+          . "$SBR_WORK/stage.env"
+        fi
+        python3 "${{ github.action_path }}/actions/run/pr_comment.py"
+
     - name: Publish commit status
       if: ${{ always() && inputs.preflight-only != 'true' }}
       shell: bash
@@ -283,7 +308,7 @@ runs:
         SBR_REVIEW_MODE: ${{ inputs.review-mode }}
         SBR_COMMIT_STATUS: ${{ inputs.commit-status }}
         SBR_GITHUB_TOKEN: ${{ inputs.github-token }}
-        SBR_DETAIL_URL: ${{ steps.publish-comment.outputs.comment-url }}
+        SBR_DETAIL_URL: ${{ steps.publish-pr-comment.outputs.comment-url || steps.publish-comment.outputs.comment-url }}
         BASE_SHA_INPUT: ${{ inputs.base-sha }}
         HEAD_SHA_INPUT: ${{ inputs.head-sha }}
       run: |

@@ -35,7 +35,7 @@ Action 优先使用 Base 提交中已有的 `.sandboxreview`；已有配置不�
 
 2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把两处 `project-id: my-app` 改为配置中的 `id`（没有配置时，这个 ID 会写入生成结果）。模板已把 Action 固定到完整 SHA `329d7364262b111d2649c850c30e0e35d41c0a87`；升级时请替换为新的完整 SHA。
 
-   模板的 `review` job 默认给 `contents: write` + `statuses: write` 并传 `github-token: ${{ github.token }}`：`commit-comment: failure` 只在验收失败时发详细评论；`commit-status: always` 每次发布一个短 commit status，并链接到本次的详细说明或运行日志。若不需要这些功能，删除对应输入并降回 `contents: read`。
+   模板的 `review` job 默认给 `contents: write`、`statuses: write`、`pull-requests: write`、`issues: write` 并传 `github-token: ${{ github.token }}`：`pr-comment: always` 把报告发到 PR 评论区并在重跑时更新；`commit-comment: failure` 只在验收失败时发 commit 评论；`commit-status: always` 每次发布短 commit status。若不需要这些功能，删除对应输入与权限并降回 `contents: read`。
 
 3. 首次部署时配置密钥（默认 `push` 模式必需）：
 
@@ -105,7 +105,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - `context`：`sandboxreview/<project-id>`；
 - `state`：验收通过（含仅有 warning 的通过）为 `success`，门禁阻断为 `failure`；
 - `description`：140 字符以内，例如 `SandboxReview failed: regression timer_flow/timer_reset` 或 `SandboxReview passed: 5 cases, 46 assertions`；
-- `target_url`：有 commit comment 时直链到该评论；否则链接到本次 Actions run。`commit-status: always` 的成功状态通常链接 run，失败状态链接详细失败评论。
+- `target_url`：有 PR 评论时优先直链 PR 评论；否则有 commit comment 时链接该评论；再否则链接本次 Actions run。
 
 相关输入：
 
@@ -121,6 +121,27 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - 同一 context/commit 重跑时 GitHub 会保留历史并展示最新状态；不像 commit comment 那样原地编辑，但 `target_url` 会指向最新的详情。
 - 仅当报告存在时发布；报告生成前失败不发 commit status。token 缺失、权限不足或 API 失败只输出 warning，不改变验收结论。
 - fork PR 只读 token 仍无法发布；`pull_request` 使用 Head commit，`push` 使用推送后的 commit。
+
+## PR comment：把报告发到 PR 评论区
+
+模板默认开启 `pr-comment: always`。对于 `pull_request` 事件，验收完成后 Action 会把与 commit comment 相同格式的报告发到 PR Conversation：
+
+- 结论与门禁原因、Base/Head 执行状态与启动错误；
+- 失败断言的预期值/两侧实际值/错误摘录；
+- 静态发现、必需覆盖缺口、统计；
+- 运行日志与 Artifacts 链接。
+
+相关输入与权限：
+
+| 输入 | 说明 |
+| --- | --- |
+| `pr-comment` | `off`（Action 默认）、`failure`（仅失败时发布）、`always`（通过也发布，模板默认） |
+| `github-token` | 同一个 token；PR 评论需要 `pull-requests: write`（模板同时授予 `issues: write` 兼容 issue-comment API） |
+
+- 评论带隐藏标记 `<!-- sandboxreview:pr-comment:<project-id> -->`；同一项目、同一 PR 重跑时更新同一条评论，不重复刷屏；`failure` 模式下若之后通过，会把原失败评论更新为通过。
+- 只有 `pull_request` / `pull_request_target` 事件才有 PR 评论；`push`、`workflow_dispatch` 没有 PR 上下文，只发 commit comment/status（如有）。
+- preflight 失败、报告不存在时不发 PR 评论；token 缺失/权限不足/API 失败只输出 warning，不改变验收结论。
+- PR 评论与 commit comment 内容相同；如果只需要 PR 评论，可把 `commit-comment` 设为 `off`。commit status 的详情链接会优先指向 PR 评论。
 
 ## 生成预检（Generation preflight）
 
@@ -163,14 +184,14 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - 只对同仓库、非草稿 PR 自动执行；fork PR 与草稿跳过。需要外部 PR 时，按 v2.1 计划的批准与环境机制另行接入。
 - Base 已有 `.sandboxreview` 时，`project.json` 与 `tests/` 从 Base 读取，PR 对配置的修改不会在本轮生效。Base 没有配置时，生成 job 只读取 Base 的文档与源码，生成结果作为 Base 派生的候选配置使用；不会读取 PR 的 `.sandboxreview`。仅非 PR 的首次引入场景允许 review 使用 Head 刚提交的完整 `.sandboxreview`（用于恢复/初次提交配置的 bootstrap）。
 - `DEEPSEEK_API_KEY` 只注入自动生成步骤和静态审查步骤的环境变量，不传给 OpenSandbox 容器、应用服务或安装步骤；示例 workflow 使用 repository secret 传递。
-- `github-token` 只注入最后发布 commit comment/status 的步骤；模板的 `review` job 需要 `contents: write`（评论）和 `statuses: write`（状态），`prepare` job 保持 `contents: read`。发布失败只产生 warning，不会掩盖验收结论。
+- `github-token` 只注入发布 commit comment、PR comment、commit status 的步骤；模板的 `review` job 需要 `contents: write`（commit comment）、`pull-requests: write` / `issues: write`（PR 评论）和 `statuses: write`（状态），`prepare` job 保持 `contents: read`。发布失败只产生 warning，不会掩盖验收结论。
 - AI 生成的配置和测试未经人工审核，可能遗漏文档行为或使用脆弱 selector；保留生成日志、`GENERATED.md` 与 Artifact，必要时先人工审阅再提交为 `.sandboxreview`。
 - Action 的依赖、引擎版本和镜像摘要应固定；运行时会在临时 GitHub 托管 runner 上启动 OpenSandbox，任务结束后停止 Server 容器。
 - 启用 AI 后，选中的 diff、源码片段与摘要会发送给 DeepSeek；请按仓库的数据边界使用。
 
 ## 当前限制
 
-- 没有自动 PR 评论、独立 Check 发布、GitHub App、审批、`sandboxreview:skip` 或维护者命令；job 自身即检查，结果通过摘要、Artifacts、可选的 commit comment 与 commit status 交付（commit comment/status 在 commit 页面，commit status 以 `sandboxreview/<project-id>` context 出现，不等同于 PR 评论）。
+- 没有独立 Check 发布、GitHub App、审批、`sandboxreview:skip` 或维护者命令；job 自身即检查，结果通过摘要、Artifacts、可选的 PR comment / commit comment / commit status 交付。PR comment 在 `pull_request` 事件下可用；`push` 只能使用 commit comment/status。
 - 自动生成是候选配置：要求仓库有可读文档，依赖 DeepSeek；启动命令、selector 或业务预期可能猜错，仍需看生成报告并人工确认。账号自动注册规则已写入提示词，但尚未在真实注册应用上完成云端端到端验证。
 - 生成预检的自动修复最多 2 轮，仍是启发式/模型推断：缺少依赖清单或数据库/环境说明时，日志里的 `setup-N: completed, exit 1` 可能无法靠修复解决，此时请手工补充 `.sandboxreview`；changed-flow 覆盖检查是基于文件名/关键词的启发式，不是语义证明。
 - 视觉模型独立凭据（`VISION_API_KEY`）尚未暴露为 Action 输入；若配置需要浏览器 AI 探索，使用 `push` 模式的 DeepSeek 通道仍需后续验证。
