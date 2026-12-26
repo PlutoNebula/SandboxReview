@@ -145,7 +145,7 @@ SandboxReview 自身也使用同一模板自检：[`.github/workflows/sandboxrev
    gh secret set DEEPSEEK_API_KEY --repo owner/repo
    ```
 
-3. 提交 workflow，触发 `push`、非草稿同仓 PR 或手动 `workflow_dispatch`。
+3. 提交 workflow，触发 `push`、非草稿同仓 PR 或手动 `workflow_dispatch`。手动比较时建议填写两个不同的完整 SHA。只填 Head 时，Base 取启动工作流所选分支或标签指向的提交。
 4. 查看结果：PR 评论区、Artifacts、commit comment / commit status，以及 Actions 运行摘要。
 
 模板默认：

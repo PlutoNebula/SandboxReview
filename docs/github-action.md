@@ -54,7 +54,7 @@ Action 优先使用 Base 提交中已有的 `.sandboxreview`；已有配置不�
 
 在正式审查步骤设置 `upload-reports: 'false'` 可禁用报告附件上传。模板也支持在 main 推送的最后一条提交消息中加入 `[no-review-artifacts]`，仅对该次推送禁用上传。审查、运行摘要、评论和提交状态仍按原配置执行。这个开关不影响缺少项目配置时在两个 job 之间传递的候选配置。
 
-5. 手动指定两个完整 SHA：
+5. 手动触发时，未填的 Base 和 Head 分别默认使用启动工作流所选分支或标签的提交。只填 Head 可与该提交比较。两项都留空时是同版运行，适合检查环境。验收变更建议明确指定两个不同的完整 SHA。
 
    ```powershell
    gh workflow run sandboxreview.yml -R owner/repo `
