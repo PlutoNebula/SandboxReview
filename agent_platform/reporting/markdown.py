@@ -98,7 +98,9 @@ async def render_report(source: Path) -> Path:
     if kind == "full_report" and source.name == "combined.json" and (source.parent / "report.json").is_file():
         from agent_platform.reporting.joint import publish_summary
         app = json.loads(source.with_name("report.json").read_bytes())
-        publish_summary(source.parent, report, app, refresh={"model": MODEL, "priorities": response["follow_up"],
-                                                            "limitations": response["limitations"]})
+        publish_summary(source.parent, report, app, refresh={
+            "model": MODEL, "summary": summary.strip(), "observations": response["observations"],
+            "priorities": response["follow_up"], "limitations": response["limitations"],
+        })
         return source.with_suffix(".md")
     return save_separately(source, "\n".join(parts))

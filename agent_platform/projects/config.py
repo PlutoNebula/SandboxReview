@@ -61,6 +61,7 @@ class Step(StrictModel):
     match: Literal["equal", "contains"] = "equal"
     field: str | None = None
     method: Literal["GET", "POST", "PUT", "PATCH", "DELETE"] = "GET"
+    origin: str | None = None
 
     @model_validator(mode="after")
     def validate_action(self):
@@ -68,8 +69,15 @@ class Step(StrictModel):
             raise ValueError("Navigation target must be relative to the service origin.")
         if self.action in {"text", "fill"} and not isinstance(self.value, str):
             raise ValueError("Text and fill actions require a string value.")
-        if self.action == "response" and (not self.target.startswith("/") or not self.field):
-            raise ValueError("Response assertions require a path and an allowlisted field.")
+        if self.action == "response":
+            if not self.target.startswith("/") or self.target.startswith("//") or "#" in self.target or not self.field:
+                raise ValueError("Response assertions require an origin-relative path and a field.")
+        if self.origin is not None:
+            if self.action != "response":
+                raise ValueError("Only response assertions accept an origin.")
+            parts = urlsplit(local_url(self.origin))
+            if parts.path not in ("", "/") or parts.query or parts.fragment:
+                raise ValueError("Provide the origin without a path, query or fragment.")
         return self
 
 

@@ -119,9 +119,13 @@ def assemble_cases(evidence, directory, suite, *, fixed=False):
                                           if s["action"] in {"text", "response"}]
         if mode == "visual" and evidence["side"] in {"base", "head"}:
             # Compare only the decisive assertion, not rejected or superseded verification attempts.
-            assertion = next((step for step in reversed(case["steps"]) if step.get("action") == "verify"
-                              and step.get("status") == case["status"] and "expected" in step), None)
-            case["comparison_step"] = assertion["id"] if assertion else None
+            case["comparison_step"] = None
+            if case["status"] in {"passed", "assertion_failed"}:
+                case["comparison_step"] = next((
+                    step["id"] for step in reversed(case["steps"])
+                    if step.get("action") == "verify" and step.get("status") == case["status"]
+                    and "expected" in step and not step.get("superseded_by")
+                ), None)
             # Keep the contract and the raw interaction fingerprint for provenance only.
             case["contract_sha256"] = case["input_sha256"]
             interactions = [(step["action"], step.get("control"), step.get("value")) for step in case["steps"]

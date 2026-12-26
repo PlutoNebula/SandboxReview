@@ -4,6 +4,7 @@ import hashlib
 import json
 import re
 import sys
+from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -35,6 +36,94 @@ def origin(url):
     return parts.scheme, parts.hostname, parts.port
 
 
+def response_target(step):
+    path, sep, query = step["target"].partition("?")
+    return step["method"], path, query if sep else None, origin(step["origin"]) if step.get("origin") else None
+
+
+@dataclass
+class ResponseMatch:
+    """One candidate for all fields checked against the same endpoint."""
+
+    request: object = None
+    sequence: int = 0
+    endpoint: tuple = ()
+    response: object = None
+    ambiguous: bool = False
+    pinned: bool = False
+
+    def consider(self, request, sequence, endpoint):
+        if self.pinned:
+            return
+        if self.endpoint and self.endpoint != endpoint:
+            self.ambiguous = True
+            return
+        self.request, self.sequence, self.endpoint = request, sequence, endpoint
+        self.response = None
+
+
+class ResponseScope:
+    """Keep only requests started by the current interaction, independent of the log budget."""
+
+    def __init__(self, page, steps):
+        self.page = page
+        self.targets = {response_target(s) for s in steps if s["action"] == "response"}
+        self.sequence = 0
+        self.events = []
+        self.inflight = {}
+        self.begin(None)
+        page.on("request", self.started)
+        page.on("response", self.received)
+
+    def begin(self, trigger):
+        self.trigger = trigger
+        self.matches = {key: ResponseMatch() for key in self.targets}
+
+    def started(self, request):
+        self.sequence += 1
+        parts = urlsplit(request.url)
+        source = origin(request.url)
+        if len(self.events) < MAX_EVENTS:
+            # A late response updates the event on its original step.
+            event = {"method": request.method, "path": parts.path, "status": None,
+                     "trigger": self.trigger, "request_seq": self.sequence}
+            self.events.append(event)
+            self.inflight[id(request)] = request, event
+        # A path-only assertion can target a separate backend or dynamic query.
+        # Multiple distinct candidates require a more specific suite selector.
+        for (method, path, query, server), match in self.matches.items():
+            if method != request.method or path != parts.path:
+                continue
+            if (query is not None and parts.query != query) or (server is not None and source != server):
+                continue
+            match.consider(request, self.sequence, (source, parts.query))
+
+    def received(self, response):
+        if logged := self.inflight.pop(id(response.request), None):
+            logged[1]["status"] = response.status
+        for match in self.matches.values():
+            if match.request is response.request:
+                match.response = response
+
+    def has_response(self, step):
+        return self.matches[response_target(step)].response is not None
+
+    def resolve(self, step, record):
+        key = response_target(step)
+        match = self.matches[key]
+        record["response"] = {"method": key[0], "path": key[1], "field": step["field"], "trigger": self.trigger}
+        if match.response is None and not match.ambiguous:
+            self.page.wait_for_event("response", predicate=lambda event: match.ambiguous or match.response is event)
+        if match.ambiguous:
+            raise RuntimeError("Ambiguous response. Specify the origin and query of the expected request.")
+        # Pin the first assertion's response so subsequent fields cannot come from a different request.
+        match.pinned = True
+        scheme, host, port = match.endpoint[0]
+        record["response"].update(status=match.response.status, request_seq=match.sequence,
+                                  origin=f"{scheme}://{host}:{port}")
+        return match.response
+
+
 def response_field(response, field):
     if field == "$status":
         return response.status
@@ -52,6 +141,8 @@ def response_field(response, field):
 
 def execute(page, step, base, responses, record):
     action, target, expected = step["action"], step["target"], step["value"]
+    if action in {"goto", "click", "fill"}:
+        responses.begin(step["id"])
     locator = page.locator(target) if action not in {"goto", "response"} else None
     match action:
         case "goto":
@@ -88,15 +179,9 @@ def execute(page, step, base, responses, record):
                     pass
         case "response":
             record.update(expected=expected, actual=None)
-            key = step["method"], target
-            if key not in responses:
-                page.wait_for_event("response", predicate=lambda event: (
-                    event.request.method, urlsplit(event.url).path) == key)
-            response = responses[key]
+            response = responses.resolve(step, record)
             value = response_field(response, step["field"])
             capture_value(record, value)
-            record.update(response={"method": key[0], "path": target,
-                                                       "status": response.status, "field": step["field"]})
             if type(value) is not type(expected) or value != expected:
                 raise AssertionError("The response field differs from the expected value.")
 
@@ -138,20 +223,13 @@ def run_case(browser, base, origins, output, case):
     else:
         context.route("**/*", lambda route: route.continue_() if origin(route.request.url) in origins else route.abort())
     page.set_default_timeout(STEP_TIMEOUT)
-    responses, events, console = {}, [], []
-
-    def remember(response):
-        key = response.request.method, urlsplit(response.url).path
-        if len(responses) < MAX_EVENTS or key in responses:
-            responses[key] = response
-        if len(events) < MAX_EVENTS:
-            events.append({"method": key[0], "path": key[1], "status": response.status})
+    responses = ResponseScope(page, case["steps"])
+    events, console = responses.events, []
 
     def browser_error(message):
         if len(console) < MAX_EVENTS:
             console.append(clip(message))
 
-    page.on("response", remember)
     page.on("pageerror", lambda error: browser_error(str(error)))
     page.on("console", lambda message: browser_error(message.text) if message.type == "error" else None)
     result = {"id": case["id"], "title": case["title"], "status": "passed", "steps": [],
@@ -159,7 +237,7 @@ def run_case(browser, base, origins, output, case):
     try:
         blocked = None
         for step in case["steps"]:
-            if blocked and (step["action"] != "response" or (step["method"], step["target"]) not in responses):
+            if blocked and (step["action"] != "response" or not responses.has_response(step)):
                 result.setdefault("not_run", []).append({"id": step["id"], "blocked_by": blocked})
                 continue
             event_index, console_index = len(events), len(console)

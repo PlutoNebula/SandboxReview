@@ -6,35 +6,21 @@ from __future__ import annotations
 import argparse
 import os
 import sys
-from pathlib import Path
 
-from comment import (
-    ApiError,
-    api_request,
-    find_latest_run,
-    info,
-    read_json,
-    report_failed,
-    resolve_commits,
-    warning,
-)
+if __package__:
+    from .comment import ApiError, api_request, info, warning
+    from .publication import SHA, load_publication, normalize_mode, report_problem
+else:
+    from comment import ApiError, api_request, info, warning
+    from publication import SHA, load_publication, normalize_mode, report_problem
 
 
-def normalize_mode(value: str) -> str | None:
-    raw = (value or "off").strip().lower()
-    if raw in {"", "off", "false", "0", "no", "disabled"}:
-        return "off"
-    if raw in {"failure", "fail", "on-failure", "failed"}:
-        return "failure"
-    if raw in {"always", "all", "on", "true", "1", "yes"}:
-        return "always"
-    return None
-
-
-def build_status(report: dict) -> tuple[str, str]:
-    gate = report.get("gate") or {}
-    failed = report_failed(report)
-    if failed:
+def build_status(report: dict, problem: str = "") -> tuple[str, str]:
+    problem = problem or report_problem(report)
+    if problem:
+        return "error", "SandboxReview incomplete: " + problem
+    gate = report["gate"]
+    if gate["decision"] == "block":
         regressions: list[str] = []
         gaps: list[str] = []
         other: list[str] = []
@@ -96,22 +82,12 @@ def main() -> int:
     if not project_id:
         warning("SBR_PROJECT_ID is empty; skipping commit status.")
         return 0
-    work = Path(os.environ.get("SBR_WORK", "."))
-    run_dir = Path(args.report_dir).resolve() if args.report_dir else find_latest_run(work, project_id)
-    if run_dir is None or not (run_dir / "report.json").is_file():
-        info("No SandboxReview report was generated; skipping commit status.")
-        return 0
-    report = read_json(run_dir / "report.json")
-    if not report:
-        warning(f"Could not read report at {run_dir}; skipping commit status.")
-        return 0
-    failed = report_failed(report)
-    should_post = mode == "always" or (mode == "failure" and failed)
-    if not should_post:
+    result = load_publication(project_id, args.report_dir)
+    if mode == "failure" and not result.failed:
         info("SandboxReview passed; commit-status=failure and no status posted.")
         return 0
-    state, description = build_status(report)
-    base, head = resolve_commits()
+    state, description = build_status(result.report, result.problem)
+    head = result.head
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
     run_id = os.environ.get("GITHUB_RUN_ID", "")
@@ -138,7 +114,7 @@ def main() -> int:
     if not repo:
         warning("GITHUB_REPOSITORY is empty; skipping commit status.")
         return 0
-    if not (len(head) == 40 and all(ch in "0123456789abcdef" for ch in head)):
+    if not SHA.fullmatch(head):
         warning(f"Cannot resolve a head commit SHA (got {head!r}); skipping commit status.")
         return 0
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")

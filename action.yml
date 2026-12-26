@@ -37,6 +37,10 @@ inputs:
     description: DeepSeek API key. Required for review-mode=push. Store it as a repository secret named DEEPSEEK_API_KEY.
     required: false
     default: ""
+  upload-reports:
+    description: "Upload the review report and evidence as a GitHub Actions artifact. Does not affect the gate."
+    required: false
+    default: "true"
   artifact-retention-days:
     description: Retention for review artifacts.
     required: false
@@ -54,11 +58,11 @@ inputs:
     required: false
     default: "off"
   preflight-only:
-    description: "Internal onboarding mode: stage the generated config, run a Base=Head execution preflight with optional model repair, then stop before the real review. Used by the starter workflow's prepare job."
+    description: "Validate generated tests on two independent copies of Base before the real Base/Head review."
     required: false
     default: "false"
   preflight-repairs:
-    description: "Maximum automatic repair rounds when a generated config fails the Base=Head preflight (0-2)."
+    description: "Maximum automatic repair rounds for the Base-only preflight (0-2)."
     required: false
     default: "2"
   github-token:
@@ -83,12 +87,22 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Preflight model key
+    - name: Validate review mode and model key
       shell: bash
       env:
         REVIEW_MODE: ${{ inputs.review-mode }}
         DEEPSEEK_API_KEY: ${{ inputs.deepseek-api-key }}
-      run: python3 "${{ github.action_path }}/actions/run/preflight.py"
+      run: |
+        set -euo pipefail
+        case "$REVIEW_MODE" in
+          fixed) ;;
+          push)
+            if [[ -z "${DEEPSEEK_API_KEY//[[:space:]]/}" ]]; then
+              echo "::error::review-mode=push requires DEEPSEEK_API_KEY"
+              exit 1
+            fi ;;
+          *) echo "::error::review-mode must be fixed or push"; exit 1 ;;
+        esac
 
     - name: Prepare isolated workspace
       shell: bash
@@ -202,6 +216,7 @@ runs:
         docker pull opensandbox/execd:release-1.3.0
 
     - name: Run SandboxReview
+      id: review
       if: ${{ inputs.preflight-only != 'true' }}
       shell: bash
       env:
@@ -234,7 +249,7 @@ runs:
         python3 "${{ github.action_path }}/actions/run/preflight.py"
 
     - name: Upload review reports
-      if: ${{ always() && inputs.preflight-only != 'true' }}
+      if: ${{ always() && inputs.preflight-only != 'true' && inputs.upload-reports == 'true' }}
       id: upload-reports
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
       with:
@@ -244,9 +259,13 @@ runs:
         retention-days: ${{ inputs.artifact-retention-days }}
 
     - name: Publish run summary
-      if: always()
+      if: ${{ always() && inputs.preflight-only != 'true' }}
       shell: bash
       env:
+        SBR_ARTIFACT_URL: ${{ steps.upload-reports.outputs.artifact-url }}
+        SBR_REVIEW_OUTCOME: ${{ steps.review.outcome }}
+        BASE_SHA_INPUT: ${{ inputs.base-sha }}
+        HEAD_SHA_INPUT: ${{ inputs.head-sha }}
         SBR_WORK: ${{ runner.temp }}/sandboxreview-action
         SBR_PROJECT_ID: ${{ inputs.project-id }}
         SBR_REVIEW_MODE: ${{ inputs.review-mode }}
@@ -262,6 +281,7 @@ runs:
       id: publish-comment
       shell: bash
       env:
+        SBR_REVIEW_OUTCOME: ${{ steps.review.outcome }}
         SBR_WORK: ${{ runner.temp }}/sandboxreview-action
         SBR_PROJECT_ID: ${{ inputs.project-id }}
         SBR_REVIEW_MODE: ${{ inputs.review-mode }}
@@ -283,6 +303,7 @@ runs:
       id: publish-pr-comment
       shell: bash
       env:
+        SBR_REVIEW_OUTCOME: ${{ steps.review.outcome }}
         SBR_WORK: ${{ runner.temp }}/sandboxreview-action
         SBR_PROJECT_ID: ${{ inputs.project-id }}
         SBR_REVIEW_MODE: ${{ inputs.review-mode }}
@@ -300,9 +321,10 @@ runs:
         python3 "${{ github.action_path }}/actions/run/pr_comment.py"
 
     - name: Publish commit status
-      if: ${{ always() && inputs.preflight-only != 'true' }}
+      if: ${{ always() && inputs.preflight-only != 'true' && steps.publish-pr-comment.outputs.stale != 'true' }}
       shell: bash
       env:
+        SBR_REVIEW_OUTCOME: ${{ steps.review.outcome }}
         SBR_WORK: ${{ runner.temp }}/sandboxreview-action
         SBR_PROJECT_ID: ${{ inputs.project-id }}
         SBR_REVIEW_MODE: ${{ inputs.review-mode }}

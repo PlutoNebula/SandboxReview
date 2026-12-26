@@ -33,7 +33,7 @@ Action 优先使用 Base 提交中已有的 `.sandboxreview`；已有配置不�
 
    配置字段与本地项目相同，见 [项目接入](projects.md)。`repository` 字段可以保持仓库内使用的任意相对值：Action 会在隔离工作区中把它指向实际 checkout。`id` 必须与 workflow 里的 `project-id` 相同。**如果这个目录不存在，workflow 的 prepare job 会自动生成它，不需要提前手写。**
 
-2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把两处 `project-id: my-app` 改为配置中的 `id`（没有配置时，这个 ID 会写入生成结果）。模板已把 Action 固定到完整 SHA `5db764ee8717481fe6f5de7d46facaf72188b0ce`；升级时请替换为新的完整 SHA。
+2. 复制 [starter workflow](../templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把三处 `project-id: my-app` 改为配置中的 `id`。没有配置时，这个 ID 会写入生成结果。升级时请将配置生成、预检和正式审查三处 Action 引用同时固定到同一个完整 SHA。
 
    模板的 `review` job 默认给 `contents: write`、`statuses: write`、`pull-requests: write`、`issues: write` 并传 `github-token: ${{ github.token }}`：`pr-comment: always` 把报告发到 PR 评论区并在重跑时更新；`commit-comment: failure` 只在验收失败时发 commit 评论；`commit-status: always` 每次发布短 commit status。若不需要这些功能，删除对应输入与权限并降回 `contents: read`。
 
@@ -48,9 +48,11 @@ Action 优先使用 Base 提交中已有的 `.sandboxreview`；已有配置不�
 4. 提交 workflow → 触发一次 `push`、非草稿同仓 PR 或手动 `workflow_dispatch`。运行结果在 PR 的 Checks、Actions 运行摘要和 Artifacts 中：
 
    - Artifact：`sandboxreview-<run_id>-<run_attempt>`，包含 `review.html`、两侧证据和截图；
-   - 运行摘要包含模式、Base/Head、结论和 Artifact 提示；
-- 失败时 Head commit 会收到详细 commit comment（见下方“Commit comment”章节），并有一条带详情链接的 commit status（见“Commit status”章节）；
-   - 固定套件出现新增回归或步骤失败时 job 失败。
+   - 运行摘要包含模式、Base/Head 和结论，上传成功后提供下载提示。
+   - 验收失败时，Head 提交会收到详细评论和一条带详情链接的提交状态。
+   - 新增回归或必测证据缺失时，默认阻断本次验收。
+
+在正式审查步骤设置 `upload-reports: 'false'` 可禁用报告附件上传。模板也支持在 main 推送的最后一条提交消息中加入 `[no-review-artifacts]`，仅对该次推送禁用上传。审查、运行摘要、评论和提交状态仍按原配置执行。这个开关不影响缺少项目配置时在两个 job 之间传递的候选配置。
 
 5. 手动指定两个完整 SHA：
 
@@ -93,7 +95,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 
 - **commit comment 需要 `contents: write`**。模板只给 `review` job 该权限，`prepare` job 保持 `contents: read`；`github-token` 只注入发布评论的步骤，不传给沙箱、应用或模型步骤。若不需要 commit comment，删除 `commit-comment`/`github-token` 输入并把 `review` job 权限降回 `contents: read`。
 - 评论带隐藏标记 `<!-- sandboxreview:commit-comment:<project-id> -->`；同一项目、同一 Head commit 重跑时会查找并更新原评论，不重复刷屏。`failure` 模式下若同一提交之后通过，会更新已有的失败评论为通过状态；从未失败过时不创建通过评论。
-- 仅当报告存在时发布；preflight、环境安装或沙箱创建在报告生成前失败时，不会创建 commit comment，请查看运行摘要和 job 日志。
+- 正式审查被中断、缺少报告或门禁无效时，若发布步骤能运行且能确定目标提交，评论会标注“验收未完成”并链接运行日志。生成预检不发布结果。
 - 若 token 缺失/权限不足/GitHub API 失败，Action 只输出 warning，不改变验收结论。
 - `pull_request` 使用 Head commit，`push` 使用推送后的 commit；fork PR 仍按模板跳过（只读 token 不能发布）。commit comment 显示在 commit 页面，不一定出现在 PR Conversation；完整报告仍以 Artifact 为准。
 - 评论正文最多约 60 KB；错误摘录和发现数量会截断，完整内容见 Artifacts。
@@ -103,7 +105,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 两 job 模板默认开启 `commit-status: always`。验收完成后 Action 会在 **Head commit** 上发布一条 commit status：
 
 - `context`：`sandboxreview/<project-id>`；
-- `state`：验收通过（含仅有 warning 的通过）为 `success`，门禁阻断为 `failure`；
+- 合法的允许或警告对应 `success`，门禁阻断对应 `failure`，正式审查未完成或报告不可用对应 `error`。
 - `description`：140 字符以内，例如 `SandboxReview failed: regression timer_flow/timer_reset` 或 `SandboxReview passed: 5 cases, 46 assertions`；
 - `target_url`：有 PR 评论时优先直链 PR 评论；否则有 commit comment 时链接该评论；再否则链接本次 Actions run。
 
@@ -119,7 +121,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - **commit status 需要 `statuses: write`**；模板的 `review` job 同时授予 `statuses: write` 和 `contents: write`（后者用于 commit comment）。
 - 状态发布使用同一个 `github-token`，只注入发布评论/状态步骤，不传给沙箱或应用。仅想发 commit status 时可设 `commit-comment: off`、`commit-status: always`，并把权限降为 `statuses: write`（加读取仓库所需权限）。
 - 同一 context/commit 重跑时 GitHub 会保留历史并展示最新状态；不像 commit comment 那样原地编辑，但 `target_url` 会指向最新的详情。
-- 仅当报告存在时发布；报告生成前失败不发 commit status。token 缺失、权限不足或 API 失败只输出 warning，不改变验收结论。
+- 发布前核对本次运行的退出状态、门禁、项目 ID、请求的 SHA 与实际执行的 SHA。无法确定 Head 时跳过发布。权限或 API 异常会记录警告。
 - fork PR 只读 token 仍无法发布；`pull_request` 使用 Head commit，`push` 使用推送后的 commit。
 
 ## PR comment：把报告发到 PR 评论区
@@ -138,27 +140,27 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 | `pr-comment` | `off`（Action 默认）、`failure`（仅失败时发布）、`always`（通过也发布，模板默认） |
 | `github-token` | 同一个 token；PR 评论需要 `pull-requests: write`（模板同时授予 `issues: write` 兼容 issue-comment API） |
 
-- 评论带隐藏标记 `<!-- sandboxreview:pr-comment:<project-id> -->`；同一项目、同一 PR 重跑时更新同一条评论，不重复刷屏；`failure` 模式下若之后通过，会把原失败评论更新为通过。
+- 只维护 `github-actions[bot]` 发布且项目标记和运行身份均匹配的摘要。写入前核对 PR 当前 Head 与运行编号。同一 Head 重跑更新摘要，新 Head 发布成功后清理旧摘要；`failure` 模式在新结果通过时清除过期的失败摘要。保留人工评论与提交历史。
 - 只有 `pull_request` / `pull_request_target` 事件才有 PR 评论；`push`、`workflow_dispatch` 没有 PR 上下文，只发 commit comment/status（如有）。
-- preflight 失败、报告不存在时不发 PR 评论；token 缺失/权限不足/API 失败只输出 warning，不改变验收结论。
+- 预检不发评论。正式审查缺失有效报告时显示未完成。过期运行跳过 PR 回写，模板同时跳过它的提交短状态。
 - PR 评论与 commit comment 内容相同；如果只需要 PR 评论，可把 `commit-comment` 设为 `off`。commit status 的详情链接会优先指向 PR 评论。
 
 ## 生成预检（Generation preflight）
 
 无 `.sandboxreview` 时，模板的 `prepare` job 在生成配置之后、上传 artifact 之前，会调用同一个 Action 的 `preflight-only: true` 模式：
 
-1. 将生成的配置按 Base=Head 实际运行一遍（真实 setup、services、ready URL 和生成的用例）；
-2. 若失败，把报告中的 Base/Head 启动错误、失败断言、覆盖缺口和命令日志交给 DeepSeek，要求修复整套生成的 `project.json` + `tests/browser.json`；
-3. 最多自动修复 `preflight-repairs` 轮（模板为 2），每轮修复后重新执行 Base=Head 预检；
-4. 只有预检通过才上传（可能已被修复的）生成配置，随后 review job 才执行真实 Base/Head 验收。
+1. 按 Base 的完整 SHA 在两个独立沙箱运行相同用例，校验环境、各条断言、结果稳定性和沙箱回收。即使工作树位于 Head，预检也只运行 Base。
+2. 两侧一致的历史断言失败可以进入正式比较。缺证、执行中断、断言不一致或不稳定则反馈给修复步骤。
+3. 最多修复两轮。允许调整安装、启动、定位和等待。保留用例 ID、操作顺序、输入和预期，禁止把预期改成观察值。每轮都重新校验 Base。
+4. 仅在校验通过后发布修复后的配置。正式 review 才分别运行 Base 与 Head。
 
-若预检在修复后仍然失败：
+如果预检失败，工作流会保留以下信息。
 
-- `prepare` job 直接失败，report 为 `generation preflight failed`，**不会进入 review，也不会产生 `required_gap` 验收报告**；
+- `prepare` 以 `generated config failed Base preflight` 结束，**不会进入 review，也不会产生 `required_gap` 验收报告**。
 - 运行摘要列出最后一次失败原因与修复建议（依赖安装、数据库/env、ready URL、用例覆盖等）；
 - 生成配置预检与修复不替代人工责任：生成器的环境推断仍可能不完整，失败时请补 `.sandboxreview` 或修复生成器。
 
-生成上下文还会读取 PR 标题/描述、提交信息和 changed files（`change_focus`），但只作为“本次应关注哪些流程”的提示。预检会用 changed files 做启发式覆盖检查（例如 `pomodoro.js` 应出现 timer/番茄等测试线索），缺覆盖会触发修复；**业务预期仍以 Base README/docs 为准**，不会按 PR 描述改写预期。
+生成用例时，PR 标题、提交信息和变更文件仅作为选测线索。业务预期来源于 Base 文档，预检不依赖特定项目的文件名或关键词。
 
 内部输入：`preflight-only`（模板 prepare job 使用）、`preflight-repairs`（0–2，默认 2）。这些输入不需要消费者手动设置。
 
@@ -193,7 +195,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 
 - 没有独立 Check 发布、GitHub App、审批、`sandboxreview:skip` 或维护者命令；job 自身即检查，结果通过摘要、Artifacts、可选的 PR comment / commit comment / commit status 交付。PR comment 在 `pull_request` 事件下可用；`push` 只能使用 commit comment/status。
 - 自动生成是候选配置：要求仓库有可读文档，依赖 DeepSeek；启动命令、selector 或业务预期可能猜错，仍需看生成报告并人工确认。账号自动注册规则已写入提示词，但尚未在真实注册应用上完成云端端到端验证。
-- 生成预检的自动修复最多 2 轮，仍是启发式/模型推断：缺少依赖清单或数据库/环境说明时，日志里的 `setup-N: completed, exit 1` 可能无法靠修复解决，此时请手工补充 `.sandboxreview`；changed-flow 覆盖检查是基于文件名/关键词的启发式，不是语义证明。
+- 生成预检的自动修复最多 2 轮，仍是启发式/模型推断：缺少依赖清单或数据库/环境说明时，日志里的 `setup-N: completed, exit 1` 可能无法靠修复解决，此时请手工补充 `.sandboxreview`。用例是否覆盖主要业务仍需结合断言复核。
 - 视觉模型独立凭据（`VISION_API_KEY`）尚未暴露为 Action 输入；若配置需要浏览器 AI 探索，使用 `push` 模式的 DeepSeek 通道仍需后续验证。
 - 当前是 v2.1 通用 Action 的最小落地；完整功能与验收项见 [v2.1 实施计划](plans/01-github-action-plan.md) 和 [联合验收清单](plans/02-implementation-and-acceptance.md)。
 
@@ -207,7 +209,7 @@ GitHub Actions 没有安全的运行时弹窗输入；`workflow_dispatch` 的 in
 - **首次引入/恢复 `.sandboxreview` 的 Head bootstrap**：Attention-helper 恢复配置的 [run 51105093504](https://github.com/PlutoNebula/Attention-helper/actions/runs/51105093504) 中，Base `24a6a62` 无配置、Head `4b72507` 添加完整配置；prepare 输出 `Using the Head config bootstrap (no generation).`，review 使用 Head 配置（不改写仓库）并完成静态 `success` + 双路动态 `passed`。这修复了“push 恢复配置时被 AI 生成覆盖/阻断”的问题。
 - **功能错误 PR 自动检出与修复复验**：Attention-helper [PR #5](https://github.com/PlutoNebula/Attention-helper/pull/5) 的 [run 51106179015](https://github.com/PlutoNebula/Attention-helper/actions/runs/51106179015) 中，prepare 跳过生成、review 静态 `success` + 动态 `failed`；`timer_reset` 检出 Base `25:00` → Head `24:58`，并发布 [commit comment](https://github.com/PlutoNebula/Attention-helper/commit/4b0740a26416f4e3dac123ac2d28a0931a754832#commitcomment-216612970)。随后按 TC-014 将 `stop()` 改为 `reset()` 的修复提交 `ccec810` 通过 [run 51108372779](https://github.com/PlutoNebula/Attention-helper/actions/runs/51108372779)：静态 `success`、双路动态 `passed`，两个 check 均通过（仅有 `unverified_findings` 的 warn）。
 - **Commit status + 详情链接**：Attention-helper main 的 [run 51109841125](https://github.com/PlutoNebula/Attention-helper/actions/runs/51109841125) 在 `20eb0ce` 发布 `success` status（context `sandboxreview/attention-helper`，description `SandboxReview passed: 5 cases, 46 assertions`，目标为 run 链接）；失败复验 [run 51110784482](https://github.com/PlutoNebula/Attention-helper/actions/runs/51110784482) 在 `4b0740a` 发布 `failure` status（description `SandboxReview failed: regression timer_flow/timer_reset`），`target_url` 直链到详细 commit comment。commit status 的 `description` 用短摘要，详细错误仍在 commit comment/Artifacts 中。
-- **生成预检（成功与失败路径）**：已有 `.sandboxreview` 的 Attention-helper main 在部署新模板后 [run 51125710940](https://github.com/PlutoNebula/Attention-helper/actions/runs/51125710940) 通过（prepare 8s，preflight 不触发）。无配置的 `workflow_dispatch`（base=head=`edc1dd5`，[run 51125760394](https://github.com/PlutoNebula/Attention-helper/actions/runs/51125760394)）中，prepare 生成后在沙箱按 Base=Head 预检：后端 `ready-backend: completed, exit 1`；随后自动修复 2 轮仍无法补齐后端依赖/数据库 setup，prepare job 以 `generated config failed Base=Head preflight after repairs` 失败，review 未运行（0s），没有产生 `required_gap` 验收报告。该结果说明预检拦截/修复链路生效，同时暴露 Attention-helper 这类缺依赖清单应用仍需补 `.sandboxreview` 或进一步增强环境推断。
+- **生成预检（成功与失败路径）**：已有 `.sandboxreview` 的 Attention-helper main 在部署新模板后 [run 51125710940](https://github.com/PlutoNebula/Attention-helper/actions/runs/51125710940) 通过（prepare 8s，preflight 不触发）。无配置的 `workflow_dispatch`（base=head=`edc1dd5`，[run 51125760394](https://github.com/PlutoNebula/Attention-helper/actions/runs/51125760394)）中，旧版 prepare 生成后在沙箱按 Base=Head 预检：后端 `ready-backend: completed, exit 1`；随后自动修复 2 轮仍无法补齐后端依赖/数据库 setup，prepare job 以 `generated config failed Base=Head preflight after repairs` 失败，review 未运行（0s），没有产生 `required_gap` 验收报告。该结果说明预检拦截/修复链路生效，同时暴露 Attention-helper 这类缺依赖清单应用仍需补 `.sandboxreview` 或进一步增强环境推断。
 - **PR 评论区报告**：Attention-helper 的两个测试 PR 在 `pr-comment: always` 下分别发布报告评论：[PR #4 失败报告](https://github.com/PlutoNebula/Attention-helper/pull/4#issuecomment-7981060913)（[run 51257835345](https://github.com/PlutoNebula/Attention-helper/actions/runs/51257835345)，含 `timer_reset` 断言与 Artifacts 链接）与 [PR #5 通过报告](https://github.com/PlutoNebula/Attention-helper/pull/5#issuecomment-7981044964)（[run 51257851055](https://github.com/PlutoNebula/Attention-helper/actions/runs/51257851055)，5 用例 / 46 断言）；commit status 的详情链接已优先指向对应的 PR 评论。
 - **文档读取与合成账号生成（本地）**：对原始 Attention-helper `395280f` 树（无 `.sandboxreview`）运行生成器，读入 README 与 9 个中文 docs，产出 4 个候选用例（`register` / `login` / `statistics` / `tasks`），每例包含独立合成账号与注册步骤；`GENERATED.md` 明确列出 MySQL 与依赖清单未知项。该候选配置未做云端端到端运行（其 MySQL/宿主依赖超出本轮自动生成验证），仅证明文档读取、业务断言与账号注册提示规则生效。
 - **Commit comment 失败详情与更新**：Attention-helper [run 51095894740](https://github.com/PlutoNebula/Attention-helper/actions/runs/51095894740) 在功能错误提交 `a891a79` 上发布[失败评论](https://github.com/PlutoNebula/Attention-helper/commit/a891a7998fdbfcebafa49f26dde0cd5a95e8d24d#commitcomment-216605682)，包含 `timer_reset` 的 Base `25:00` / Head `24:59`、预期值和错误摘录。自动生成失败的 [run 51094996822](https://github.com/PlutoNebula/Attention-helper/actions/runs/51094996822) 在 `24a6a62` 的评论还会列出 `StageError: ready-backend: completed, exit 1` 等环境错误；随后 [run 51096701586](https://github.com/PlutoNebula/Attention-helper/actions/runs/51096701586) 通过时原地把该失败评论更新为通过状态，没有重复创建评论。

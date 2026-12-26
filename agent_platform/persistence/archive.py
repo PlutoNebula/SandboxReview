@@ -6,6 +6,17 @@ from pathlib import Path
 from agent_platform.reporting.storage import write_json
 
 
+def acceptance_reports(path: Path, report: dict) -> dict[str, Path]:
+    """Expose the same archive roles to the CLI and task API for single and dual runs."""
+    files = {"json": path, "markdown": path.with_name("summary.md"),
+             "manifest": path.with_name("manifest.json")}
+    if "incremental" in report:
+        files["static"] = path.with_name("static.json")
+    if report.get("replay"):
+        files["replay"] = path.with_name(report["replay"])
+    return {role: file for role, file in files.items() if file.is_file()}
+
+
 def fingerprint(path):
     digest = sha256()
     with path.open("rb") as source:

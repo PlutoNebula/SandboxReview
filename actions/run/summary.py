@@ -4,26 +4,30 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+
+if __package__:
+    from .publication import load_publication
+else:
+    from publication import load_publication
 
 
 def main() -> int:
     summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
     if not summary_path:
         return 0
-    work = Path(os.environ.get("SBR_WORK", "."))
     project_id = os.environ.get("SBR_PROJECT_ID", "")
     if not project_id:
         return 0
-    reports = work / "reports" / project_id
-    candidates = [path for path in reports.glob("*/1/summary.md") if path.is_file()]
-    if not candidates:
-        return 0
-    latest = max(candidates, key=lambda path: path.stat().st_mtime)
-    text = latest.read_text(encoding="utf-8", errors="replace").splitlines()
+    result = load_publication(project_id)
+    if result.problem:
+        text = [f"验收未完成 · {result.problem}"]
+    else:
+        latest = result.directory / "summary.md"
+        text = latest.read_text(encoding="utf-8", errors="replace").splitlines() if latest.is_file() else [
+            f"门禁 {result.report['gate']['decision']} · 详细摘要不可用"
+        ]
     mode = os.environ.get("SBR_REVIEW_MODE", "push")
-    base = os.environ.get("SBR_BASE_SHA", "")
-    head = os.environ.get("SBR_HEAD_SHA", "")
+    base, head = result.base, result.head
     lines = [
         "",
         "## SandboxReview 运行结果",
@@ -37,7 +41,8 @@ def main() -> int:
         "",
         *text[:24],
         "",
-        "完整报告、截图与证据请从本次运行的 Artifacts 下载。",
+        "完整报告、截图与证据请从本次运行的 Artifacts 下载。"
+        if not result.problem and os.environ.get("SBR_ARTIFACT_URL") else "",
         "",
     ]
     with open(summary_path, "a", encoding="utf-8") as handle:

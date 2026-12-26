@@ -10,7 +10,16 @@ def view(state):
     areas = tuple((r.get("role"), r.get("text"), tuple(i["name"] for i in r.get("icons", [])))
                   for r in state.get("regions", []))
     return (state.get("path"), state.get("viewport", {}).get("width"), state.get("scrollY"),
-            state.get("text"), controls, areas)
+            state.get("text"), state.get("page_sha256"), state.get("theme"), controls, areas)
+
+
+def network_evidence(page):
+    # Repeated polling gets new transport IDs even when its payload is unchanged.
+    return {
+        (event.get("method"), event.get("request_key") or event.get("path")):
+            {k: v for k, v in event.items() if k not in {"seq", "observed_frame", "trigger"}}
+        for event in page.get("requests", [])
+    }
 
 
 def needs_resample(goal, step, after):
@@ -51,7 +60,7 @@ class Exploration:
     submitted: bool = False
     stalled: int = 0
     blocked: int = 0
-    requests: set = field(default_factory=set)
+    requests: dict = field(default_factory=dict)
 
     def context(self, state):
         if not self.issue:
@@ -70,7 +79,8 @@ class Exploration:
             return "该表单已提交，不能重复发送，请检查结果。"
         return None
 
-    def observe(self, step, before, after):
+    def observe(self, step, before, after, *, image_changed=False):
+        """Update recovery hints and report whether there is new page or network evidence."""
         action = step["action"]
         key = (view(before), action, step.get("target"))
         if action == "press" and step.get("value") == "Enter":
@@ -82,9 +92,10 @@ class Exploration:
                                   action == "click" and (after.get("requests") or after.get("sockets") or
                                                          before.get("text") != after.get("text"))):
                 self.submitted = True
-        self.requests.update(map(str, before.get("requests", [])))
-        events = set(map(str, after.get("requests", [])))
-        changed = view(before) != view(after) or bool(events - self.requests or after.get("sockets"))
+        self.requests.update(network_evidence(before))
+        events = network_evidence(after)
+        network_changed = any(self.requests.get(k) != v for k, v in events.items())
+        changed = view(before) != view(after) or network_changed or bool(after.get("sockets"))
         self.requests.update(events)
         self.stalled = 0 if changed else self.stalled + 1
         old = {c.get("label") for c in before["controls"]}
@@ -92,14 +103,17 @@ class Exploration:
         self.visited.append({"action": action, "control": step.get("control"), "changed": changed})
         if action == "blocked":
             self.blocked += 1
+        # A repaint can warrant a new visual check even with the same DOM. It
+        # cannot by itself establish progress or authorize repeated UI actions.
+        if image_changed or (changed and (events or after.get("sockets"))):
+            self.failed.discard((view(after), "verify", None))
         if step["status"] in {"incomplete", "assertion_failed", "execution_error", "rejected"}:
             self.issue = gap(step)
-            if action == "verify" and not changed:
+            if action == "verify" and not (changed or image_changed):
                 self.failed.add(key)
-        elif changed and (events or after.get("sockets")):
-            self.failed.discard((view(after), "verify", None))
         elif not changed and (action in {"hover", "click", "back", "escape", "scroll_down", "scroll_up"}
                               or self.stalled >= 2):
             self.issue = {"reason": "未观察到页面进展，重新定位目标区域。", "frame": step["frame"]}
         if not changed and action in {"hover", "click", "back", "escape", "scroll_down", "scroll_up"}:
             self.failed.add(key)
+        return changed or image_changed

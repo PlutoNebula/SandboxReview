@@ -9,7 +9,7 @@ import httpx
 from agent_platform.integrations.pull_context import fetch_pull, repository_name
 
 from agent_platform.paths import REVIEW_REPORT_DIR
-from agent_platform.projects.config import inside
+from agent_platform.persistence.archive import acceptance_reports
 from agent_platform.reporting.storage import write_json
 from agent_platform.static.git_range import scan_range
 from agent_platform.workflows.acceptance import acceptance
@@ -53,7 +53,6 @@ async def check_push(workspace, profile, task, *, run_id, attempt, report_dir, o
 
     uid = run_id or uuid4().hex
     root = report_dir or workspace / "reports"
-    folder = inside(root.resolve(), f"{profile.config.id}/{uid}/{attempt}")
     goals = goals_for(profile.config, task.required_goals)
     visual = profile.suite is None or bool(goals or profile.config.read_pages)
     scan = asyncio.create_task(review_range(workspace, profile, task, event))
@@ -71,10 +70,7 @@ async def check_push(workspace, profile, task, *, run_id, attempt, report_dir, o
         if not scan.done():
             scan.cancel()
         await asyncio.gather(scan, return_exceptions=True)
-    reports = {"json": path, "static": folder / "static.json", "markdown": folder / "summary.md",
-               "manifest": folder / "manifest.json"}
-    if report.get("replay"):
-        reports["replay"] = folder / report["replay"]
+    reports = acceptance_reports(path, report)
     verdict = report["status"]
     print(f"[push] 静态 {report['stages']['static']} · 双版本 {report['stages']['dynamic']} · {verdict}", flush=True)
     return OperationResult(verdict, reports, data=report, code=report["gate"]["exit_code"])

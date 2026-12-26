@@ -50,6 +50,10 @@ Start-Process "$server$($job.view)"
 
 ## 版本对照与报告
 
+任务详情中的 `artifacts.replay` 指向 `GET /api/v2/tasks/{id}/reports/replay`。只在实际生成 HTML 后提供此链接。生成失败时仍可读取 JSON 和 Markdown。
+
+联合报告 `combined.md` 分开列出程序判定、AI 概述与补验建议。对 `combined.json` 重新生成摘要会保留实际观察及各版历史，生成失败不会覆盖已有版本。
+
 任务将两侧分别保存到 `reports/<项目ID>/<运行ID>/<尝试编号>/<single|base|head>/`。`evidence.json` 包含源码与用例哈希、依赖清单、过程日志和附件索引。`artifacts/` 保存原始浏览器 JSON、截图和失败 Trace。尝试目录中的 `report.json` 保存程序判定，`summary.md` 可引用证据 ID 复核。DeepSeek 返回有效引用时补充自然语言说明，超时、不可用或引用无效时保留结构化中文报告。历史报告路径继续可读。
 
 双版本报告区分用例和断言。`counts` 按用例计数，`assertion_counts` 按断言计数。`results[].assertions[]` 按 ID 对齐 Base 和 Head，每条保留判定、预期、实际值和证据 ID。原有的 `status` 和 `assertion` 仍表示用例的主要结论和对应断言，新增回归优先展示。

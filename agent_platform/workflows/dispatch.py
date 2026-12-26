@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 
 from agent_platform.paths import DEFAULT_SANDBOX_DIR, FULL_REPORT_DIR, REVIEW_REPORT_DIR, resolve_workspace_path
+from agent_platform.persistence.archive import acceptance_reports
 from agent_platform.projects.config import find_project
 from agent_platform.static.review import run_scan
 from agent_platform.workflows.acceptance import acceptance
@@ -70,6 +71,5 @@ async def dispatch(workspace: Path, task: Task, *, run_id=None, attempt=1, repor
                                   use_ai=task.summary_ai, visual=task.mode == "dynamic" and not task.scripted,
                                   archive_root=report_dir, on_side=on_side, git_provider=git_provider, **options)
     status = data["status"]
-    return OperationResult(status, {"json": path, "markdown": path.with_name("summary.md"),
-                                    "manifest": path.with_name("manifest.json")},
-                           data=data, code=data["gate"]["exit_code"] if "gate" in data else {"passed": 0, "failed": 1, "inconclusive": 2}[status])
+    code = data["gate"]["exit_code"] if "gate" in data else {"passed": 0, "failed": 1, "inconclusive": 2}[status]
+    return OperationResult(status, acceptance_reports(path, data), data=data, code=code)

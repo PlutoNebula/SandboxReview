@@ -15,11 +15,15 @@ import re
 import sys
 import urllib.error
 import urllib.request
-from pathlib import Path
-from urllib.parse import urlsplit
+
+if __package__:
+    from . import publication
+else:
+    import publication
 
 
-SHA = re.compile(r"^[0-9a-f]{40}$")
+# Original entry point used by local report consumers.
+report_failed = publication.report_failed
 MAX_COMMENT = 60000
 MAX_ERROR_CHARS = 1600
 MAX_DETAIL_ITEMS = 8
@@ -32,7 +36,7 @@ REASON_LABELS = {
 
 
 def warning(message: str) -> None:
-    print(f"::warning title=SandboxReview commit comment::{message}")
+    print(f"::warning title=SandboxReview publication::{message}")
 
 
 def info(message: str) -> None:
@@ -48,61 +52,6 @@ def write_output(key: str, value: str) -> None:
             handle.write(f"{key}={value}\n")
     except OSError:
         pass
-
-
-def first(*values: object) -> str:
-    for value in values:
-        if isinstance(value, str) and value.strip():
-            return value.strip()
-    return ""
-
-
-def load_event() -> dict:
-    path = os.environ.get("GITHUB_EVENT_PATH")
-    if not path or not Path(path).is_file():
-        return {}
-    try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-
-
-def resolve_commits() -> tuple[str, str]:
-    base = first(os.environ.get("SBR_BASE_SHA"), os.environ.get("BASE_SHA_INPUT"))
-    head = first(os.environ.get("SBR_HEAD_SHA"), os.environ.get("HEAD_SHA_INPUT"))
-    event_name = os.environ.get("GITHUB_EVENT_NAME", "")
-    event = load_event()
-    if event_name == "pull_request":
-        pull = event.get("pull_request") or {}
-        base = first(base, (pull.get("base") or {}).get("sha"))
-        head = first(head, (pull.get("head") or {}).get("sha"))
-    elif event_name == "push":
-        base = first(base, event.get("before"))
-        head = first(head, event.get("after"), os.environ.get("GITHUB_SHA"))
-    head = first(head, os.environ.get("GITHUB_SHA"))
-    base = first(base, head)
-    if base and set(base) == {"0"}:
-        base = head
-    return base.lower(), head.lower()
-
-
-def read_json(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
-def find_latest_run(work: Path, project_id: str) -> Path | None:
-    candidates = [
-        path
-        for path in (work / "reports" / project_id).glob("*/*/report.json")
-        if path.is_file()
-    ]
-    if not candidates:
-        return None
-    return max(candidates, key=lambda path: path.stat().st_mtime).parent
 
 
 def text_value(value: object) -> str:
@@ -151,17 +100,6 @@ def decision_label(decision: str) -> str:
         "warn": "通过但有警告",
         "allow": "允许",
     }.get(decision, decision or "未知")
-
-
-def report_failed(report: dict) -> bool:
-    gate = report.get("gate") or {}
-    decision = str(gate.get("decision") or "")
-    verdict = str(gate.get("verdict") or "")
-    try:
-        exit_code = int(gate.get("exit_code") or 0)
-    except (TypeError, ValueError):
-        exit_code = 0
-    return decision == "block" or verdict == "failed" or exit_code != 0
 
 
 def find_step(result: dict, side: str, assertion_id: str) -> dict:
@@ -220,11 +158,20 @@ def build_comment(
     base: str,
     head: str,
     config_source: str,
+    problem: str = "",
 ) -> str:
-    gate = report.get("gate") or {}
-    decision = str(gate.get("decision") or "unknown")
-    failed = report_failed(report)
     marker = f"<!-- sandboxreview:commit-comment:{project_id} -->"
+    marker += f"\n<!-- sandboxreview:result:{head}:{run_id}:{attempt} -->"
+    problem = problem or publication.report_problem(report) or publication.identity_problem(report, project_id, base, head)
+    if problem:
+        return (
+            f"{marker}\n## SandboxReview 验收未完成\n\n"
+            f"- Head {inline(head)}\n- {problem}\n"
+            + (f"- [查看运行日志]({run_url})\n" if run_url else "")
+        )
+    gate = report["gate"]
+    decision = gate["decision"]
+    failed = decision == "block"
     title = "## SandboxReview 验收失败" if failed else "## SandboxReview 验收通过"
     if not failed and decision == "warn":
         title += "（有警告）"
@@ -234,16 +181,12 @@ def build_comment(
         "generated": "AI 自动生成（Base 无 .sandboxreview，未经人工审核）",
         "repository": "仓库 .sandboxreview",
     }.get(config_source, "—")
-    artifact_link = (
-        f"[{artifact_name}]({artifact_url})"
-        if artifact_url
-        else f"[Artifacts 页面]({run_url}/artifacts)"
-    )
+    artifact_link = f" · [{artifact_name}]({artifact_url})" if artifact_url else ""
     lines += [
         f"- 项目：{inline(project_id)} · 模式：{inline(review_mode or '—')}",
         f"- Base：{inline(base or '—')} → Head：{inline(head or '—')}",
         f"- 配置来源：{source_label}",
-        f"- 运行：[run {run_id}]({run_url}) · Artifacts：{artifact_link}",
+        f"- 运行：[run {run_id}]({run_url}){artifact_link}",
         "",
         f"### 门禁 · {decision_label(decision)}",
         "",
@@ -327,10 +270,10 @@ def build_comment(
                 )
             lines.append("")
             if len(lines) > MAX_COMMENT - 3000:
-                lines.append("…（其余失败详情已省略，请下载 Artifacts 查看完整报告）")
+                lines.append("…（其余失败详情已省略）")
                 break
         if len(failures) > MAX_DETAIL_ITEMS:
-            lines.append(f"…另有 {len(failures) - MAX_DETAIL_ITEMS} 条失败断言，完整列表见 Artifacts。")
+            lines.append(f"…另有 {len(failures) - MAX_DETAIL_ITEMS} 条失败断言。")
     else:
         non_passed_cases = [
             (str(item.get("id")), str(item.get("status")))
@@ -392,12 +335,11 @@ def build_comment(
     lines += [
         "",
         "---",
-        "由 [SandboxReview](https://github.com/PlutoNebula/SandboxReview) 自动发布或更新；"
-        f"完整报告、截图与证据见 [Artifacts]({artifact_url or run_url + '/artifacts'})。",
+        "由 [SandboxReview](https://github.com/PlutoNebula/SandboxReview) 自动发布或更新。",
     ]
     body = "\n".join(lines).strip() + "\n"
     if len(body) > MAX_COMMENT:
-        body = body[: MAX_COMMENT - 120].rstrip() + "\n…（评论过长已截断，完整报告见 Artifacts）\n"
+        body = body[: MAX_COMMENT - 120].rstrip() + "\n…（评论过长已截断）\n"
     return body
 
 
@@ -426,8 +368,7 @@ def api_request(url: str, token: str, method: str = "GET", payload: dict | None 
             detail = exc.read(800).decode("utf-8", "replace").strip()
         except OSError:
             pass
-        hint = "（commit comment 需要 contents: write 权限）" if exc.code in {401, 403, 404} else ""
-        raise ApiError(f"GitHub API HTTP {exc.code}{hint}: {detail[:300]}") from None
+        raise ApiError(f"GitHub API HTTP {exc.code}: {detail[:300]}") from None
     except (urllib.error.URLError, TimeoutError) as exc:
         raise ApiError(f"GitHub API request failed: {exc}") from None
     if not raw:
@@ -438,6 +379,35 @@ def api_request(url: str, token: str, method: str = "GET", payload: dict | None 
         raise ApiError("GitHub API returned a non-JSON response") from None
 
 
+def current_order() -> tuple[int, int]:
+    return int(os.environ.get("GITHUB_RUN_ID") or 0), int(os.environ.get("GITHUB_RUN_ATTEMPT") or 1)
+
+
+def comment_identity(item: dict, marker: str) -> tuple[str, tuple[int, int]] | None:
+    """Only manage our own bot's exact marker. Quoted reports and human comments are out of scope."""
+    if not isinstance(item, dict) or not isinstance(item.get("id"), int):
+        return None
+    author = item.get("user") or {}
+    if (not isinstance(author, dict) or author.get("login") != "github-actions[bot]"
+            or author.get("type", "Bot") != "Bot"):
+        return None
+    body = str(item.get("body") or "").replace("\r\n", "\n")
+    first, _, rest = body.partition("\n")
+    if first != marker:
+        return None
+    match = re.match(r"<!-- sandboxreview:result:([0-9a-f]{40}):(\d+):(\d+) -->\n", rest)
+    if match:
+        return match[1], (int(match[2]), int(match[3]))
+    # Pre-migration comments used a fixed, human-readable header.
+    if rest.startswith("## SandboxReview 验收"):
+        header = rest.split("###", 1)[0]
+        head = re.search(r"→ Head：`([0-9a-f]{40})`", header)
+        run = re.search(r"运行：\[run (\d+)\]", header)
+        if head and run:
+            return head[1], (int(run[1]), 0)
+    return None
+
+
 def find_existing_comment(api: str, repo: str, head: str, token: str, marker: str) -> dict | None:
     for page in range(1, 11):
         url = f"{api}/repos/{repo}/commits/{head}/comments?per_page=100&page={page}"
@@ -445,7 +415,10 @@ def find_existing_comment(api: str, repo: str, head: str, token: str, marker: st
         if not isinstance(items, list):
             raise ApiError("GitHub API returned an unexpected commit comment list")
         for item in items:
-            if isinstance(item, dict) and marker in str(item.get("body") or ""):
+            identity = comment_identity(item, marker)
+            if identity and identity[0] == head:
+                if identity[1] > current_order():
+                    raise ApiError("A newer commit comment is already published")
                 return item
         if len(items) < 100:
             break
@@ -481,15 +454,23 @@ def publish_comment(
     return ""
 
 
-def normalize_mode(value: str) -> str | None:
-    raw = (value or "off").strip().lower()
-    if raw in {"", "off", "false", "0", "no", "disabled"}:
-        return "off"
-    if raw in {"failure", "fail", "on-failure", "failed"}:
-        return "failure"
-    if raw in {"always", "all", "on", "true", "1", "yes"}:
-        return "always"
-    return None
+def comment_body(result: publication.Publication) -> str:
+    repo = os.environ.get("GITHUB_REPOSITORY", "")
+    run_id = os.environ.get("GITHUB_RUN_ID", "")
+    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
+    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    run_url = f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else ""
+    artifact_url = os.environ.get("SBR_ARTIFACT_URL", "").strip()
+    artifact_name = os.environ.get("SBR_ARTIFACT_NAME", "").strip() or f"sandboxreview-{run_id}-{attempt}"
+    static = publication.read_json(result.directory / "static.json") if result.directory and not result.problem else {}
+    return build_comment(
+        project_id=result.project_id, report=result.report, static=static,
+        run_url=run_url, run_id=run_id or "0", attempt=attempt,
+        artifact_url=artifact_url, artifact_name=artifact_name,
+        review_mode=os.environ.get("SBR_REVIEW_MODE", ""),
+        base=result.base, head=result.head,
+        config_source=os.environ.get("SBR_CONFIG_SOURCE", ""), problem=result.problem,
+    )
 
 
 def main() -> int:
@@ -498,7 +479,7 @@ def main() -> int:
     parser.add_argument("--report-dir", help="Use a specific report attempt directory (for local testing)")
     args = parser.parse_args()
 
-    mode = normalize_mode(os.environ.get("SBR_COMMIT_COMMENT", "off"))
+    mode = publication.normalize_mode(os.environ.get("SBR_COMMIT_COMMENT", "off"))
     if mode is None:
         print("::error title=SandboxReview commit comment::commit-comment must be off, failure, or always.")
         return 2
@@ -508,41 +489,10 @@ def main() -> int:
     if not project_id:
         warning("SBR_PROJECT_ID is empty; skipping commit comment.")
         return 0
-    work = Path(os.environ.get("SBR_WORK", "."))
-    run_dir = Path(args.report_dir).resolve() if args.report_dir else find_latest_run(work, project_id)
-    if run_dir is None or not (run_dir / "report.json").is_file():
-        info("No SandboxReview report was generated; skipping commit comment.")
-        return 0
-    report = read_json(run_dir / "report.json")
-    if not report:
-        warning(f"Could not read report at {run_dir}; skipping commit comment.")
-        return 0
-    static_path = run_dir / "static.json"
-    static = read_json(static_path) if static_path.is_file() else {}
-    base, head = resolve_commits()
-    run_id = os.environ.get("GITHUB_RUN_ID", "")
-    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
-    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-    repo = os.environ.get("GITHUB_REPOSITORY", "")
-    run_url = f"{server}/{repo}/actions/runs/{run_id}" if repo and run_id else ""
-    artifact_url = os.environ.get("SBR_ARTIFACT_URL", "").strip()
-    artifact_name = os.environ.get("SBR_ARTIFACT_NAME", "").strip() or f"sandboxreview-{run_id}-{attempt}"
-    if not artifact_url and run_url:
-        artifact_url = f"{run_url}/artifacts"
-    body = build_comment(
-        project_id=project_id,
-        report=report,
-        static=static,
-        run_url=run_url,
-        run_id=run_id or "?",
-        attempt=attempt,
-        artifact_url=artifact_url,
-        artifact_name=artifact_name,
-        review_mode=os.environ.get("SBR_REVIEW_MODE", ""),
-        base=base,
-        head=head,
-        config_source=os.environ.get("SBR_CONFIG_SOURCE", ""),
-    )
+    result = publication.load_publication(project_id, args.report_dir)
+    head = result.head
+    repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    body = comment_body(result)
     if args.dry_run:
         print(body)
         return 0
@@ -553,12 +503,11 @@ def main() -> int:
     if not repo:
         warning("GITHUB_REPOSITORY is empty; skipping commit comment.")
         return 0
-    if not SHA.fullmatch(head):
+    if not publication.SHA.fullmatch(head):
         warning(f"Cannot resolve a head commit SHA (got {head!r}); skipping commit comment.")
         return 0
     marker = f"<!-- sandboxreview:commit-comment:{project_id} -->"
-    failed = report_failed(report)
-    should_post = mode == "always" or failed
+    should_post = mode == "always" or result.failed
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
     try:
         existing = find_existing_comment(api, repo, head, token, marker)

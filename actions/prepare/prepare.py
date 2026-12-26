@@ -318,10 +318,16 @@ def normalize_step(raw: object, case_index: int, step_index: int, errors: list[s
             errors.append(f"{prefix}: response requires an origin-relative target and a field")
             return None
         field = field.strip()
-        for prefix in ("json.", "body.", "data."):
-            if field.startswith(prefix) and len(field) > len(prefix):
-                field = field[len(prefix):]
-                break
+        if raw.get("origin") is not None:
+            try:
+                origin = local_url(raw["origin"])
+                parts = urlsplit(origin)
+                if parts.scheme != "http" or parts.path not in ("", "/") or parts.query or parts.fragment:
+                    raise ValueError("expected an HTTP origin only")
+                step["origin"] = origin.rstrip("/")
+            except ValueError as exc:
+                errors.append(f"{prefix}: invalid response origin: {exc}")
+                return None
         if method not in {"GET", "POST", "PUT", "PATCH", "DELETE"}:
             errors.append(f"{prefix}: invalid response method")
             return None
@@ -470,7 +476,7 @@ Safety and scope:
 - Do not assume pre-existing users or seeded data. When a documented flow needs an account, generate a synthetic account for each case (for example sr.<case-id>@example.com and a documented-length password) and include the registration steps inside that case. Do not share accounts between cases.
 - Do not use transient values such as current dates, random values, or ordered IDs. Use stable documented values.
 - Never use more than 5 cases or more than 150 total steps. Keep each case focused on a primary documented flow.
-- A response assertion only sees requests made by the browser after a goto, click or fill in the same case. Do not add a standalone health-check/readiness endpoint case (for example GET /health) unless a browser action in that case actually triggers it; readiness URLs are polled before the browser starts and are not browser requests. Assert a page's API call immediately after the click or navigation that triggers it.
+- A response assertion only sees requests started by the most recent goto, click or fill. Assert API calls before the next such action. Consecutive assertions may verify multiple fields of one response. Copy field paths from the JSON root, including real wrapper keys. Supply the exact query in target or a loopback origin (scheme, host and port) when needed to distinguish requests. Service readiness polling is not a browser request.
 
 Return this JSON shape (no extra top-level keys):
 {

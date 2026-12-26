@@ -35,7 +35,7 @@ uv run --locked file_agent.py check portal --mode static --preview
 
 1. 在 `projects/<id>/project.json` 声明工作区相对源码路径和镜像摘要。镜像提供 Python 3、Playwright、Chromium 及对应项目运行时。`setup` 可以填写 `uv sync --locked` 或 `npm ci` 等命令的参数数组。使用自定义虚拟环境时，可以在 `observe` 声明用于读取实际版本和安装清单的命令。
 2. 在 `services` 填写服务的命令、源码相对工作目录、等待秒数和带端口的本地 HTTP 健康检查 URL。主机可用 `127.0.0.1` 或 `localhost`，需与前端实际请求使用的主机名一致。浏览器按配置中的协议、主机名和端口匹配请求。单版本可读取工作目录或 Git HEAD，双版本输入本地仓库的完整 SHA。后端、前端和浏览器位于各自版本的同一个沙箱。
-3. 视觉验收只需提供 `description` 或源码目录下的 `description_file`（默认 `README.md`），无需 `suite`。`compare` 命令和 `run --no-ai` 使用 `suite` 指向 `tests/` 下的固定场景，确保输入和预期可比。每个用例和步骤有固定 ID。`goto`、`click`、`fill`、`wait` 支持操作页面，`text` 比较页面显示，`response` 检查同路径同方法的响应字段或 `$status`。读取 JSON 字段时，服务须给出小于 64 KiB 的 `Content-Length`。
+3. 视觉验收只需提供 `description` 或源码目录下的 `description_file`（默认 `README.md`），无需 `suite`。`compare` 命令和 `run --no-ai` 使用 `suite` 指向 `tests/` 下的固定场景，确保输入和预期可比。每个用例和步骤有固定 ID。`goto`、`click`、`fill`、`wait` 支持操作页面，`text` 比较页面显示，`response` 只读取最近一次 `goto`、`click` 或 `fill` 之后开始的请求。`wait` 与 `text` 不切换来源，连续核对同一请求的多个字段时会锁定响应。用 `$status` 检查状态码，用 `data.amount` 等从 JSON 根开始的字段路径读值。服务须给出不超过 64 KiB 的 `Content-Length`。若一次操作访问同一路径的多个来源或查询，请指定 `origin`（如 `http://127.0.0.1:8000`）或在 `target` 中给出完整查询，末尾 `?` 表示仅空查询。
 4. 如需自有测试数据，放在 `fixtures/`。启动命令可通过 `PROJECT_FIXTURES` 读取。
 
 `source` 默认值为 `working_tree`，单版本验收读取工作区。`git` 读取仓库 HEAD。`compare` 和 `push` 需要两个完整的提交 SHA，分别通过 Git 导出源码。每个版本内，浏览器、前端和后端共用回环网络。两个版本可以使用相同端口。
@@ -88,7 +88,7 @@ uv run --locked file_agent.py check portal --mode combined --headless --goal "ho
 
 每次检查只使用本次输入与浏览器状态。会话命令 `context`、`attach`、`send`、`receive`、`stop` 使用独立的 `.file-agent.sqlite3`。无头检查不读取活动文件、旧计划或历史模型记忆。要重测目标，请显式传入 `--goal`。
 
-回放中的 ↪ 表示该步带有纠偏提示。模型会收到上次未证实的条件、尝试过的入口和新出现的控件。可以切换到 1440×900 桌面布局、悬停或按 Escape。区域编号仅在当前帧有效，复核时要在对应区域找到结果引文。标记为 `fresh_input` 的用例必须观察到本次填入和提交动作。证据不足会在原浏览器中继续探索，受每例步数、最多三次核验及整个运行时限约束。
+回放中的 ↪ 表示该步带有纠偏提示。模型会收到上次未证实的条件、尝试过的入口和新出现的控件。可以切换到 1440×900 桌面布局、悬停或按 Escape。区域编号仅在当前帧有效，复核时要在对应区域找到结果引文。标记为 `fresh_input` 的用例必须观察到本次填入和提交动作。证据不足会在原浏览器中继续探索，受每例步数、最多三次核验及整个运行时限约束。纠偏操作或新证据会使旧判定失效，历史步骤用 `superseded_by` 指向后续帧。若没有预算再次核验，结果标为 `incomplete`，双版本比较不会采用旧失败帧。
 
 当纯界面用例两次操作后回到原状时，执行器会同时提交开始、中间和当前三帧，分别核对去程与回程。需要保留最终变化的目标仍按最终状态验收。涉及 HTTP、模型调用等条件的用例继续要求对应证据。运行结束后另做的复核在回放中单独标识，原始结果仍保存在 `report.json`。
 

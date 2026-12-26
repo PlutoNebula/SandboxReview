@@ -6,35 +6,16 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
-import time
-from pathlib import Path, PurePosixPath
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-
-SOURCE_SUFFIXES = {".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".vue", ".py", ".html", ".htm"}
-IGNORED_PARTS = {".github", ".sandboxreview", "docs", "node_modules", "dist", "build", "coverage"}
-GENERIC_STEMS = {
-    "index", "main", "app", "store", "router", "api", "server", "client", "utils", "util",
-    "config", "types", "constants", "helpers", "helper", "components", "views", "hooks",
-    "models", "schemas", "services", "package", "vite", "requirements", "readme", "style",
-    "styles", "theme", "test", "tests", "spec", "lock",
-}
-FOCUS_ALIASES = {
-    "pomodoro": ["timer", "番茄", "计时", "计时器"],
-    "timer": ["番茄", "计时", "计时器"],
-    "task": ["任务"],
-    "auth": ["登录", "注册"],
-    "login": ["登录"],
-    "register": ["注册"],
-    "statistics": ["统计"],
-    "stats": ["统计"],
-    "attention": ["专注", "注意力"],
-    "reminder": ["提醒"],
-    "history": ["历史", "记录"],
-}
+if __package__:
+    from .publication import identity_problem, read_json, report_problem
+else:
+    from publication import identity_problem, read_json, report_problem
 
 
 def info(message: str) -> None:
@@ -56,14 +37,6 @@ def append_summary(text: str) -> None:
         pass
 
 
-def read_json(path: Path) -> dict:
-    try:
-        value = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return value if isinstance(value, dict) else {}
-
-
 def tail(text: str, limit: int = 4000) -> str:
     text = (text or "").strip()
     return text if len(text) <= limit else "…\n" + text[-limit:]
@@ -79,30 +52,30 @@ def load_prepare_module():
     return module
 
 
-def latest_report(pf_work: Path, project_id: str) -> dict:
-    candidates = [p for p in (pf_work / "reports" / project_id).glob("*/*/report.json") if p.is_file()]
-    if not candidates:
-        return {}
-    return read_json(max(candidates, key=lambda p: p.stat().st_mtime))
-
-
-def preflight_ok(report: dict) -> bool:
-    if not report:
+def preflight_ok(report: dict, project_id: str, base: str, suite: dict) -> bool:
+    """Only execution and reproducibility are calibrated here. Business results belong to review."""
+    if report_problem(report) or identity_problem(report, project_id, base, base):
         return False
-    if (report.get("gate") or {}).get("decision") == "block":
+    if report.get("coverage", {}).get("missing") or not all(
+        side.get("sandbox_destroyed") and side.get("status") in {"passed", "assertion_failed"}
+        for side in report["sides"].values()
+    ):
         return False
-    if (report.get("coverage") or {}).get("missing"):
-        return False
+    expected = {case["id"]: {step["id"] for step in case["steps"] if step["action"] in {"text", "response"}}
+                for case in suite["cases"]}
     results = report.get("results") or []
-    if not results:
+    if not results or len(results) != len(expected):
         return False
     for result in results:
-        if result.get("status") != "passed":
+        if result.get("status") not in ("passed", "existing_failure"):
             return False
-        for assertion in result.get("assertions") or []:
-            if assertion.get("status") != "passed":
-                return False
-    return True
+        checks = result.get("assertions") or []
+        keys = expected.pop(result.get("id"), None)
+        if not keys or len(checks) != len(keys) or {item.get("id") for item in checks} != keys:
+            return False
+        if any(item.get("status") not in ("passed", "existing_failure") for item in checks):
+            return False
+    return not expected
 
 
 def find_step(result: dict, side: str, assertion_id: str) -> dict:
@@ -156,47 +129,37 @@ def failure_feedback(report: dict, output: str) -> str:
     return "\n".join(lines)[:9000]
 
 
-def focus_files(changed: list[str]) -> list[str]:
-    files: list[str] = []
-    for raw in changed:
-        path = PurePosixPath(str(raw))
-        parts = {part.lower() for part in path.parts}
-        if not raw or path.is_absolute() or ".." in path.parts or parts & IGNORED_PARTS:
-            continue
-        lower = str(path).lower()
-        if path.suffix.lower() not in SOURCE_SUFFIXES:
-            continue
-        if any(token in lower for token in ("test", "spec", "config", "vite", "setup")):
-            continue
-        files.append(str(path))
-    return files
+def business_contract(suite: dict) -> dict:
+    """Allow selector and setup repairs, never removal or weakening of business checks."""
+    def signature(step):
+        fields = ("id", "action", "value", "match", "method", "field", "origin")
+        if step["action"] in {"response", "goto"}:
+            fields += ("target",)
+        return json.dumps({k: step[k] for k in fields if k in step}, sort_keys=True)
+
+    return {case["id"]: [signature(s) for s in case["steps"] if s["action"] != "wait"]
+            for case in suite["cases"]}
 
 
-def focus_terms(path: str) -> list[str]:
-    name = PurePosixPath(path).stem.lower()
-    if not name or name in GENERIC_STEMS:
-        return []
-    terms = {name}
-    for key, aliases in FOCUS_ALIASES.items():
-        if key in name:
-            terms.update(aliases)
-    return sorted(terms)
-
-
-def coverage_feedback(suite: dict, changed: list[str]) -> str:
-    text = json.dumps(suite, ensure_ascii=False).lower()
-    missing: list[tuple[str, list[str]]] = []
-    for path in focus_files(changed):
-        terms = focus_terms(path)
-        if terms and not any(term.lower() in text for term in terms):
-            missing.append((path, terms))
-    if not missing:
-        return ""
-    lines = ["Generated tests do not clearly cover the changed user-facing flow(s):"]
-    for path, terms in missing:
-        lines.append(f"- {path}: expected one of {', '.join(terms)}")
-    lines.append("Add covered, documented cases. changed_files/PR text are only test-focus hints; Base docs remain the source of expected behavior.")
-    return "\n".join(lines)
+def preview(work: Path, scratch: Path, project_id: str, base: str, suite: dict) -> tuple[dict, str]:
+    # Both sides explicitly resolve Base, even when the checkout points to Head.
+    command = ["uv", "run", "--locked", "compare_projects.py", "--workspace", str(scratch),
+               "compare", project_id, base, base, "--no-ai"]
+    reports = scratch / "reports" / project_id
+    previous = set(reports.glob("*/*/report.json"))
+    try:
+        # Preserve empty Git configuration values across nested Windows subprocesses.
+        result = subprocess.run(command, cwd=work, env=os.environ.copy(), capture_output=True, text=True,
+                                timeout=int(os.environ.get("SBR_PREFLIGHT_TIMEOUT", "900")))
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return {}, f"Base preflight command failed: {exc}"
+    output = (result.stdout or "") + "\n" + (result.stderr or "")
+    info(tail(output, 1600))
+    created = set(reports.glob("*/*/report.json")) - previous
+    report = read_json(created.pop()) if len(created) == 1 else {}
+    if preflight_ok(report, project_id, base, suite) and result.returncode == report["gate"]["exit_code"]:
+        return report, ""
+    return report, failure_feedback(report, output) or "Base preflight did not produce a valid report"
 
 
 def write_config(targets: list[tuple[Path, str]], project: dict, suite: dict) -> None:
@@ -231,7 +194,7 @@ def repair(
         focus = prepare_mod.collect_change_focus(repo, base, head)
         payload = {
             "task": (
-                "Repair this generated SandboxReview config after a Base=Head execution preflight failed. "
+                "Repair this generated SandboxReview config after an execution preflight on Base failed. "
                 "Return a complete corrected JSON object (project, tests, notes, unknowns)."
             ),
             "project_id": project_id,
@@ -247,8 +210,8 @@ def repair(
                 "Make setup and services actually runnable in the sandbox: real dependency installs, sandbox-compatible database/env, real ready URLs.",
                 "Do not reference files that are not in the file tree; if the repository lacks a dependency manifest, install the packages actually needed by the app.",
                 "Keep expected behavior grounded in Base README/docs; PR text/changed_files only suggest which flows to test.",
-                "Fix failing or incomplete cases/assertions instead of weakening or deleting required assertions.",
-                "Include covered cases for the changed user-facing flow when it affects documented behavior.",
+                "Keep every case ID, action ID, action order, input, expected value, match type and API field. Only repair setup, selectors and waits.",
+                "Do not change the tests to match observed business results.",
             ],
         }
         raw = prepare_mod.call_model(key, payload)
@@ -262,6 +225,8 @@ def repair(
     new_suite = prepare_mod.normalize_suite(raw_tests, errors)
     if errors or not new_project or not new_suite:
         return None, None, f"repair round {round_number} produced invalid config: " + "; ".join(errors[:12])
+    if business_contract(suite) != business_contract(new_suite):
+        return None, None, "Repair changed the original scenario, inputs or assertions. Preserve the contract."
     new_project["max_cases"] = min(10, max(4, len(new_suite["cases"])))
     new_project["max_steps"] = min(30, max(12, max(len(case["steps"]) for case in new_suite["cases"])))
     repository = os.environ.get("GITHUB_REPOSITORY", "")
@@ -311,112 +276,62 @@ def main() -> int:
             if workspace in candidate.parents and candidate.is_dir():
                 original_generated = candidate
         except ValueError:
-            pass
-
-    changed = []
-    try:
-        changed = prepare_mod.collect_change_focus(repo, base, head).get("changed_files") or []
-    except Exception:  # noqa: BLE001
-        changed = []
-
-    pf_work = work / "preflight"
-    shutil.rmtree(pf_work, ignore_errors=True)
-    (pf_work / "projects").mkdir(parents=True)
-    pf_project = pf_work / "projects" / project_id
-    try:
-        shutil.copytree(main_project, pf_project)
-    except OSError as exc:
-        error(f"cannot copy staged project for preflight: {exc}")
+            original_generated = None
+    if raw_generated and not original_generated:
+        error("Cannot locate the generated configuration to publish after preflight.")
         return 1
 
-    attempts = 0
-    feedback = coverage_feedback(suite, changed)
-    report: dict = {}
-    command_output = ""
-    while True:
-        if not feedback:
-            shutil.rmtree(pf_work / "reports", ignore_errors=True)
-            command = [
-                "uv", "run", "--locked", "compare_projects.py",
-                "--workspace", str(pf_work), "compare", project_id, head, head, "--no-ai",
-            ]
-            info(f"SandboxReview preflight: running generated config on Base=Head ({head[:12]}), repair round {attempts}/{max_repairs}")
-            try:
-                process = subprocess.run(
-                    command, cwd=str(work), env=os.environ.copy(),
-                    capture_output=True, text=True, timeout=int(os.environ.get("SBR_PREFLIGHT_TIMEOUT", "900")),
+    with TemporaryDirectory(prefix="preflight-", dir=work) as scratch:
+        scratch = Path(scratch)
+        target = scratch / "projects" / project_id
+        try:
+            shutil.copytree(main_project, target, symlinks=True)
+        except OSError as exc:
+            error(f"cannot copy staged project for preflight: {exc}")
+            return 1
+
+        feedback = ""
+        for attempt in range(max_repairs + 1):
+            if attempt:
+                if not key:
+                    feedback += "\nCannot repair configuration without DEEPSEEK_API_KEY."
+                    break
+                updated, tests, problem = repair(
+                    prepare_mod, key=key, project_id=project_id, repo=repo, base=base, head=head,
+                    project=project, suite=suite, feedback=feedback, round_number=attempt,
                 )
-                command_output = (process.stdout or "") + "\n" + (process.stderr or "")
-            except (OSError, subprocess.TimeoutExpired) as exc:
-                command_output = f"preflight command failed: {exc}"
-            if command_output.strip():
-                info(tail(command_output, 1600))
-            report = latest_report(pf_work, project_id)
-            if preflight_ok(report):
-                break
-            feedback = failure_feedback(report, command_output)
-        info("SandboxReview preflight failure:\n" + tail(feedback, 1600))
-        if attempts >= max_repairs:
-            append_summary(
-                "## SandboxReview 生成预检失败\n\n"
-                f"- 修复尝试：{attempts}/{max_repairs} 次\n"
-                f"- Head/Base：`{base}` → `{head}`（Base=Head 预检）\n"
-                "- 生成配置未通过可运行预检，因此未进入 review，也不会产生 `required_gap` 报告。\n\n"
-                "### 最后失败原因\n\n"
-                + "\n".join("```text\n" + tail(feedback, 3500) + "\n```" for _ in [0])
-                + "\n\n### 修复建议\n\n"
-                "- 补齐真实依赖安装命令、可用数据库与环境变量；不要引用仓库不存在的 manifest。\n"
-                "- 以 Base 文档为业务预期，补充/修正本次改动流程的可执行用例。\n"
-                "- 生成器无法保证环境时，请手工补充 `.sandboxreview` 并重跑；不要用 `required_gap: warn` 绕过。\n"
-            )
-            error("generated config failed Base=Head preflight after repairs; see the run summary for details.")
-            return 1
-        if not key:
-            append_summary(
-                "## SandboxReview 生成预检失败\n\n"
-                "生成配置未通过预检，且未提供 `DEEPSEEK_API_KEY`，无法自动修复。\n\n"
-                "```text\n" + tail(feedback, 3500) + "\n```\n"
-            )
-            error("generated config failed preflight and no DEEPSEEK_API_KEY is available for repair.")
-            return 1
-        attempts += 1
-        info(f"SandboxReview preflight: asking model to repair generated config (attempt {attempts}/{max_repairs})")
-        new_project, new_suite, repair_error = repair(
-            prepare_mod, key=key, project_id=project_id, repo=repo, base=base, head=head,
-            project=project, suite=suite, feedback=feedback, round_number=attempts,
-        )
-        if repair_error or not new_project or not new_suite:
-            feedback = (repair_error or "repair returned no config") + "\n\n" + feedback
-            continue
-        project, suite = new_project, new_suite
-        repository = f"projects/{project_id}/repository"
-        write_config(
-            [(main_project, repository), (pf_project, repository)]
-            + ([(original_generated, ".")] if original_generated is not None else []),
-            project, suite,
-        )
-        if original_generated is not None:
-            generated_md = original_generated / "GENERATED.md"
-            try:
-                with open(generated_md, "a", encoding="utf-8") as handle:
-                    handle.write(
-                        f"\n## Preflight repair attempt {attempts}\n\n"
-                        "The generated config failed a Base=Head execution preflight and was repaired by the model.\n\n"
-                        + "\n".join("```text\n" + tail(feedback, 1500) + "\n```" for _ in [0])
-                        + "\n"
-                    )
-            except OSError:
-                pass
-        feedback = coverage_feedback(suite, changed)
+                if problem or not updated or not tests:
+                    feedback = problem or "Repair returned an empty configuration."
+                    continue
+                project, suite = updated, tests
+                write_config([(target, f"projects/{project_id}/repository")], project, suite)
+            info(f"Validating generated configuration on Base {base[:12]} (attempt {attempt + 1})")
+            report, feedback = preview(work, scratch, project_id, base, suite)
+            if not feedback:
+                # Only a verified repair may replace the generated configuration.
+                if attempt:
+                    destinations = [(main_project, f"projects/{project_id}/repository")]
+                    if original_generated:
+                        destinations.append((original_generated, "."))
+                    write_config(destinations, project, suite)
+                    if original_generated:
+                        with (original_generated / "GENERATED.md").open("a", encoding="utf-8") as handle:
+                            handle.write(f"\nValidated on Base `{base}` after {attempt} repair round(s).\n")
+                append_summary(
+                    f"## SandboxReview 生成预检完成\n\n- 预检仅运行 Base `{base}`，修复 {attempt} 轮。\n"
+                    f"- 用例 `{json.dumps(report.get('counts') or {})}`，包括已存在的失败。\n"
+                    "- 正式审查再执行 Base 与 Head，并判定业务回归。\n"
+                )
+                return 0
+            info("Base preflight failure:\n" + tail(feedback, 1600))
 
     append_summary(
-        "## SandboxReview 生成预检通过\n\n"
-        f"- 生成配置已在 Base=Head（`{head}`）完成执行预检，修复轮次：{attempts}/{max_repairs}\n"
-        f"- 用例：{json.dumps(report.get('counts') or {}, ensure_ascii=False)} · 断言：{json.dumps(report.get('assertion_counts') or {}, ensure_ascii=False)}\n"
-        "- 接下来 review job 将使用同一份已上传的生成配置执行 Base/Head 双版本验收。\n"
+        f"## SandboxReview 生成预检失败\n\nBase `{base}` 的配置未通过执行校验，未进入正式比较。"
+        "\n请检查安装命令、服务、定位器和固定用例，必要时手动提供 `.sandboxreview`。\n\n"
+        + "```text\n" + tail(feedback, 3500) + "\n```\n"
     )
-    info("SandboxReview preflight passed on Base=Head.")
-    return 0
+    error("generated config failed Base preflight; see the run summary for details.")
+    return 1
 
 
 if __name__ == "__main__":

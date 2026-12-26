@@ -5,35 +5,18 @@ from __future__ import annotations
 
 import os
 import sys
-from pathlib import Path
 
-from comment import (
-    ApiError,
-    api_request,
-    build_comment,
-    find_latest_run,
-    info,
-    load_event,
-    read_json,
-    report_failed,
-    resolve_commits,
-    warning,
-    write_output,
-)
-
-
-def normalize_mode(value: str) -> str | None:
-    raw = (value or "off").strip().lower()
-    if raw in {"", "off", "false", "0", "no", "disabled"}:
-        return "off"
-    if raw in {"failure", "fail", "on-failure", "failed"}:
-        return "failure"
-    if raw in {"always", "all", "on", "true", "1", "yes"}:
-        return "always"
-    return None
+if __package__:
+    from .comment import ApiError, api_request, comment_body, comment_identity, current_order, info, warning, write_output
+    from .publication import SHA, load_event, load_publication, normalize_mode
+else:
+    from comment import ApiError, api_request, comment_body, comment_identity, current_order, info, warning, write_output
+    from publication import SHA, load_event, load_publication, normalize_mode
 
 
 def pull_request_number() -> int | None:
+    if os.environ.get("GITHUB_EVENT_NAME") not in (None, "pull_request", "pull_request_target"):
+        return None
     event = load_event()
     pull = event.get("pull_request") or {}
     number = pull.get("number") or event.get("number")
@@ -51,7 +34,8 @@ def pull_request_number() -> int | None:
     return None
 
 
-def find_existing(api: str, repo: str, number: int, token: str, marker: str) -> dict | None:
+def own_comments(api: str, repo: str, number: int, token: str, marker: str) -> list[tuple[str, tuple, int]]:
+    matching = []
     for page in range(1, 11):
         items = api_request(
             f"{api}/repos/{repo}/issues/{number}/comments?per_page=100&page={page}", token
@@ -59,19 +43,20 @@ def find_existing(api: str, repo: str, number: int, token: str, marker: str) -> 
         if not isinstance(items, list):
             raise ApiError("GitHub API returned an unexpected issue comment list")
         for item in items:
-            if isinstance(item, dict) and marker in str(item.get("body") or ""):
-                return item
+            identity = comment_identity(item, marker)
+            if identity:
+                matching.append((*identity, item["id"]))
         if len(items) < 100:
-            break
-    return None
+            return matching
+    raise ApiError("PR comment history exceeds the safe lookup limit")
 
 
 def publish(
-    *, api: str, repo: str, number: int, token: str, body: str, existing: dict | None
+    *, api: str, repo: str, number: int, token: str, body: str, existing: int | None
 ) -> str:
-    if existing and existing.get("id") is not None:
+    if existing is not None:
         result = api_request(
-            f"{api}/repos/{repo}/issues/comments/{existing['id']}",
+            f"{api}/repos/{repo}/issues/comments/{existing}",
             token,
             method="PATCH",
             payload={"body": body},
@@ -83,7 +68,9 @@ def publish(
             method="POST",
             payload={"body": body},
         )
-    return str(result.get("html_url") or "") if isinstance(result, dict) else ""
+    if not isinstance(result, dict) or not result.get("id"):
+        raise ApiError("GitHub did not confirm the report comment")
+    return str(result.get("html_url") or "")
 
 
 def main() -> int:
@@ -101,61 +88,67 @@ def main() -> int:
     if not project_id:
         warning("SBR_PROJECT_ID is empty; skipping PR comment.")
         return 0
-    work = Path(os.environ.get("SBR_WORK", "."))
-    run_dir = find_latest_run(work, project_id)
-    if run_dir is None or not (run_dir / "report.json").is_file():
-        info("No SandboxReview report was generated; skipping PR comment.")
+    result = load_publication(project_id)
+    if not SHA.fullmatch(result.head):
+        warning("Could not resolve a current head commit; skipping PR comment.")
         return 0
-    report = read_json(run_dir / "report.json")
-    if not report:
-        warning(f"Could not read report at {run_dir}; skipping PR comment.")
-        return 0
-    static_path = run_dir / "static.json"
-    static = read_json(static_path) if static_path.is_file() else {}
-    failed = report_failed(report)
-    should_post = mode == "always" or (mode == "failure" and failed)
     repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
     token = os.environ.get("SBR_GITHUB_TOKEN", "").strip()
     if not repo or not token:
         warning("PR comment requires GITHUB_REPOSITORY and github-token; skipping.")
         return 0
-    base, head = resolve_commits()
-    run_id = os.environ.get("GITHUB_RUN_ID", "")
-    attempt = os.environ.get("GITHUB_RUN_ATTEMPT", "1")
-    server = os.environ.get("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
-    run_url = f"{server}/{repo}/actions/runs/{run_id}" if run_id else ""
-    artifact_url = os.environ.get("SBR_ARTIFACT_URL", "").strip()
-    artifact_name = os.environ.get("SBR_ARTIFACT_NAME", "").strip() or f"sandboxreview-{run_id}-{attempt}"
-    if not artifact_url and run_url:
-        artifact_url = f"{run_url}/artifacts"
-    body = build_comment(
-        project_id=project_id,
-        report=report,
-        static=static,
-        run_url=run_url,
-        run_id=run_id or "?",
-        attempt=attempt,
-        artifact_url=artifact_url,
-        artifact_name=artifact_name,
-        review_mode=os.environ.get("SBR_REVIEW_MODE", ""),
-        base=base,
-        head=head,
-        config_source=os.environ.get("SBR_CONFIG_SOURCE", ""),
-    )
-    marker = f"<!-- sandboxreview:pr-comment:{project_id} -->"
-    body = body.replace(f"<!-- sandboxreview:commit-comment:{project_id} -->", marker, 1)
     api = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+    marker = f"<!-- sandboxreview:pr-comment:{project_id} -->"
+
+    def is_current() -> bool:
+        pull = api_request(f"{api}/repos/{repo}/pulls/{number}", token)
+        live_head = (pull.get("head") or {}).get("sha") if isinstance(pull, dict) else None
+        if live_head != result.head:
+            info("PR head changed or unavailable. Skipping stale report.")
+            write_output("stale", "true")
+            return False
+        return True
+
     try:
-        existing = find_existing(api, repo, number, token, marker)
-        if not should_post and existing is None:
-            info("SandboxReview passed; pr-comment=failure and no existing PR comment to update.")
+        comments = own_comments(api, repo, number, token, marker)
+        same = [(order, item_id) for sha, order, item_id in comments if sha == result.head]
+        newest, existing = max(same, default=((0, 0), None))
+        if any(order > current_order() for _, order, _ in comments):
+            info("A newer run already published this PR. Skipping stale report.")
+            write_output("stale", "true")
             return 0
-        url = publish(api=api, repo=repo, number=number, token=token, body=body, existing=existing)
-        if url:
-            write_output("comment-url", url)
-        print(f"{'Updated' if existing else 'Created'} SandboxReview PR comment: {url}")
+        # A new Head gets its own comment so a late writer can never PATCH a
+        # different commit's report. Only purge superseded comments after success.
+        keep = None
+        if mode == "always" or result.failed:
+            body = comment_body(result).replace(
+                f"<!-- sandboxreview:commit-comment:{project_id} -->", marker, 1
+            )
+            if existing is not None:
+                current = api_request(f"{api}/repos/{repo}/issues/comments/{existing}", token)
+                if comment_identity(current, marker) != (result.head, newest):
+                    info("PR comment changed during publication. Skipping stale report.")
+                    write_output("stale", "true")
+                    return 0
+            if not is_current():
+                return 0
+            url = publish(api=api, repo=repo, number=number, token=token, body=body, existing=existing)
+            keep = existing
+            if url:
+                write_output("comment-url", url)
+            info(f"{'Updated' if existing else 'Created'} SandboxReview PR comment: {url}")
+        for sha, order, item_id in comments:
+            if item_id == keep:
+                continue
+            url = f"{api}/repos/{repo}/issues/comments/{item_id}"
+            if comment_identity(api_request(url, token), marker) != (sha, order):
+                continue
+            if not is_current():
+                break
+            api_request(url, token, method="DELETE")
+            info(f"Removed obsolete SandboxReview PR comment {item_id}.")
     except ApiError as exc:
-        warning(f"Could not publish PR comment: {exc}")
+        warning(f"Could not update PR comments: {exc}")
     return 0
 
 

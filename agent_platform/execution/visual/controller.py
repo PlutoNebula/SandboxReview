@@ -18,6 +18,8 @@ from agent_platform.reporting.storage import write_json
 __all__ = ["evaluate", "run_case", "run_visual"]
 
 RESAMPLE_SECONDS = 2.5
+INTERACTIONS = {"click", "press", "fill", "select", "otp", "hover"}
+PAGE_ACTIONS = INTERACTIONS | {"wide", "escape", "scroll_down", "scroll_up", "back", "reload"}
 
 
 async def decide(model, facts, jpeg):
@@ -32,6 +34,26 @@ async def decide(model, facts, jpeg):
         return None, str(error)[:150]
 
 
+def document_error(step, goal):
+    """Record the same main-document failure even on the last observation."""
+    if goal.get("responses"):
+        return False
+    for request in reversed(step["page"]["requests"]):
+        if (request.get("resource") == "document" and request.get("main_frame")
+                and request.get("status", 0) >= 400):
+            step.update(status="incomplete", error=f"HTTP {request['status']} · 无法核验页面", navigation=request)
+            return True
+    return False
+
+
+def verification_gap(step):
+    actual = step.get("actual", {})
+    missing = actual.get("missing_proof", [])
+    reason = (actual.get("confirmation") or actual.get("judge") or {}).get("observation", "")
+    return ("缺少 " + "、".join(missing) + " 证据。" if missing else "") + (
+        reason[:220] or "当前结果未满足原定条件。")
+
+
 async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh_input=False):
     case = {"id": goal["id"], "title": goal["title"], "goal": goal["goal"], "finding_ids": goal["finding_ids"],
             "status": "incomplete", "steps": [], "attachments": [], "diagnostics": []}
@@ -44,7 +66,7 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
     interacted = False
     verification_attempts = 0
     errors = 0
-    last_failure = None
+    current_check = None
     consultations = 0
     live = goal.get("live_update", False)
     exploration = Exploration({"reason": previous_gap} if previous_gap else {})
@@ -55,12 +77,8 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
                 "action": "observe"}
         steps.append(step)
         channel.persist()
-        failed_document = next((r for r in reversed(state["requests"]) if r.get("resource") == "document"
-                                and r.get("main_frame") and r.get("status", 0) >= 400), None)
-        if failed_document and not goal.get("responses"):
-            step.update(status="incomplete", error=f"HTTP {failed_document['status']} · 无法核验页面",
-                        navigation=failed_document)
-            last_failure = None
+        if document_error(step, goal):
+            current_check = None
             break
         facts = {"case": goal, "state": state, "history": history[-8:], "requests": requests[-30:],
                  "remaining": budget - turn + 1, "interaction_observed": interacted}
@@ -112,12 +130,8 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
                         case["status"] = "passed"
                     else:
                         verification_attempts += 1
-                        last_failure = step
-                        verdict = step.get("actual", {})
-                        missing = verdict.get("missing_proof", [])
-                        reason = (verdict.get("confirmation") or verdict.get("judge") or {}).get("observation", "")
-                        step["error"] = ("缺少 " + "、".join(missing) + " 证据。" if missing else "") + (
-                            reason[:220] or "当前结果未满足原定条件。")
+                        current_check = step
+                        step["error"] = verification_gap(step)
                 command = {"action": "wait"}
             elif action in {"otp", "confirm"}:
                 consultations += 1
@@ -136,8 +150,7 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
             step.update(status="incomplete", error="用户选择不继续本用例。")
             channel.persist()
             return case
-        if step["action"] in {"click", "press", "fill", "select", "otp", "hover", "wide", "escape", "scroll_down", "scroll_up",
-                             "back", "reload", "wait"} and step["status"] == "passed":
+        if step["action"] in PAGE_ACTIONS | {"wait"} and step["status"] == "passed":
             step["status"] = "running"
         label = step.get("control") or step.get("target") or ""
         note = step.get("note") or step.get("error", "")
@@ -146,9 +159,11 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
               + "".join(c for c in message if c.isprintable()), flush=True)
         channel.persist()
         if (case["status"] != "incomplete" or errors >= 3 or verification_attempts >= 3
+                or (turn == budget and current_check is step)
                 or (not goal.get("outcome") and step["status"] == "assertion_failed")
                 or (step["action"] == "blocked" and exploration.blocked >= 1)):
             break
+        previous_jpeg = jpeg
         state, jpeg = await channel.observe(command)
         step["result_frame"] = state["frame"]
         if step["status"] == "running":
@@ -156,7 +171,7 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
         if state.get("error"):
             step.update(status="execution_error", error=state["error"])
             errors += 1
-        elif step["action"] in {"click", "press", "fill", "select", "otp", "hover"}:
+        elif step["action"] in INTERACTIONS:
             if not interacted:
                 requests.clear()
             interacted = True
@@ -177,15 +192,22 @@ async def run_case(channel, model, goal, frame, budget, previous_gap=None, fresh
                 wait.update(status="execution_error", error=state["error"])
                 errors += 1
             step["resampled"] = wait["note"]
-        exploration.observe(step, step["page"], state)
+        changed = exploration.observe(step, step["page"], state, image_changed=jpeg != previous_jpeg)
+        # A retry can start new work before the DOM changes. A passive wait can
+        # also reveal a late result. Neither allows reusing the earlier verdict.
+        if current_check and (step["action"] in PAGE_ACTIONS or changed or state.get("error")):
+            current_check["superseded_by"] = state["frame"]
+            current_check = None
         history.append({k: step[k] for k in ("action", "control", "target", "value", "status", "error",
                                             "answer", "note", "resampled") if k in step})
         if turn == budget:
             case["attachments"].append(state["frame"])
             steps.append({"id": "final", "frame": state["frame"], "page": state, "action": "observe",
                           "status": "incomplete", "error": "已达到决策步数上限。"})
-    if case["status"] == "incomplete" and last_failure:
-        case["status"] = last_failure["status"]
+            if document_error(steps[-1], goal):
+                current_check = None
+    if case["status"] == "incomplete" and current_check:
+        case["status"] = current_check["status"]
     if case["status"] == "incomplete" and sum(s["status"] == "execution_error" for s in steps) >= 3:
         case["status"] = "execution_error"
     case["model_calls"] = [entry["seq"] for entry in app_calls[offset:]]

@@ -1,6 +1,6 @@
 # SandboxReview
 
-**从 Git Diff 追踪受影响代码，用两个独立 OpenSandbox 验证 Web 行为，用证据而不是感觉决定是否合并。**
+**从 Git Diff 追踪受影响的代码，在两个独立的 OpenSandbox 中验证 Web 行为，逐条指出新增回归和已有问题。**
 
 给定 Base / Head 两个 Git 提交，SandboxReview 会先做增量静态审查，再分别在隔离沙箱中启动两个版本，执行同一套固定用例（或在本地由 AI 规划并逐帧核验的浏览器用例），逐条对齐断言、计算合并门禁，最后生成可离线回放的证据报告。它既能在本地 CLI / FastAPI / Agent 中运行，也提供可直接接入其他仓库的 GitHub Action。
 
@@ -33,8 +33,8 @@ Web 回归经常藏在“两个版本都失败”的结果里。只看单个版�
 | **增量静态审查** | 保留被删除的旧代码证据，按 Diff 构建引用与调用关系，检查变更、直接依赖及受影响的调用方。支持 Python、JavaScript、TypeScript、JSX、TSX，以及安装组件解析器后的 Vue、Svelte。 |
 | **固定用例与 AI 视觉验收** | 固定用例通过 `compare` / `push-check` 稳定复现，不调用模型也可以运行；本地 `check` / `app-check` / `full-check` 可按文档和 `required_goals` / `read_pages` 由 AI 逐帧操作并核验截图、DOM、请求和结果。 |
 | **证据驱动的门禁** | 程序校验断言和证据；AI 意见只作为待核实项，不覆盖硬性断言。门禁输出 `allow` / `warn` / `block`、退出码和逐项原因。 |
-| **可回放报告** | 每次尝试都归档 `review.html`、`summary.md`、`report.json`、`static.json`、两侧 `evidence.json`、截图与失败 Trace。 |
-| **GitHub Action** | 其他仓库只需 starter workflow + `DEEPSEEK_API_KEY`：优先使用 Base 的 `.sandboxreview`；缺失时根据 Base 文档自动生成配置和固定用例，在 Base=Head 沙箱预检并尝试修复后才进入 review。 |
+| **可回放报告** | 双版本报告按尝试归档 JSON、Markdown 和两侧证据。HTML 回放可逐步查看截图和断言，静态结果与失败 Trace 按实际执行情况提供。 |
+| **GitHub Action** | 其他仓库只需 starter workflow + `DEEPSEEK_API_KEY`：优先使用 Base 的 `.sandboxreview`；缺失时根据 Base 文档自动生成配置和固定用例，先用两份 Base 校验可执行性，再运行 Base 与 Head。 |
 | **PR 协作与通知** | Action 可把报告发到 PR 评论区、把失败详情发到 commit comment，并发布 `sandboxreview/<project-id>` commit status；重跑会更新同一条报告评论。 |
 | **本地 API 与 GitHub 集成** | FastAPI + SQLite 本地任务队列；Push / PR Webhook 自动入队；配置 GitHub App 后可把结果写回对应 Head 的 Check。 |
 
@@ -119,7 +119,9 @@ uv run --locked file_agent.py scan projects/portal/repository --diff changes.dif
 | `base/evidence.json`、`head/evidence.json` | 两侧执行过程、哈希、日志和附件索引 |
 | `base/artifacts/`、`head/artifacts/` | 截图、浏览器记录、失败 Trace |
 
-也可以在本地启动 API 查看对照页：
+本地联合审查的 `combined.md` 分别展示程序判定、AI 概述和补验建议。API 任务生成回放后，`artifacts.replay` 会提供下载地址 `GET /api/v2/tasks/{id}/reports/replay`。
+
+启动本地 API 查看对照页
 
 ```powershell
 uv run --locked api_server.py
@@ -136,7 +138,7 @@ SandboxReview 自身也使用同一模板自检：[`.github/workflows/sandboxrev
 
 ### 接入步骤
 
-1. 复制 [templates/github-action/sandboxreview.yml](templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，把 `project-id: my-app` 改为项目 ID。
+1. 复制 [starter workflow](templates/github-action/sandboxreview.yml) 到目标仓库的 `.github/workflows/sandboxreview.yml`，将三处 `project-id: my-app` 改为项目 ID。升级时，配置生成、预检和正式审查三处 Action 引用应固定到同一个完整提交 SHA。
 2. 在 **Settings → Secrets and variables → Actions** 新建 `DEEPSEEK_API_KEY`；或执行：
 
    ```powershell
@@ -158,24 +160,24 @@ SandboxReview 自身也使用同一模板自检：[`.github/workflows/sandboxrev
 | Base 提交的情况 | prepare 的行为 |
 | --- | --- |
 | 已有完整 `.sandboxreview/project.json` + `suite` | 校验后跳过生成；review 用 Base 配置。**不会覆盖已有配置**；不完整则直接失败。 |
-| 没有配置 | 读取 Base 的 README/docs 与少量源码摘录，由 DeepSeek 生成候选 `project.json`、`tests/browser.json` 和 `GENERATED.md`；只有通过 Base=Head 沙箱预检（最多 2 轮自动修复）才交给 review。 |
+| 没有配置 | 读取 Base 的 README/docs 与少量源码摘录，由 DeepSeek 生成候选 `project.json`、`tests/browser.json` 和 `GENERATED.md`；先在两个独立沙箱执行相同 Base，最多修复两轮。预检保留原断言，正式比较才运行 Head。 |
 | 非 PR 的首次引入 / 恢复配置 | Base 无配置、Head 添加完整 `.sandboxreview` 时，跳过生成，沿用 review 的 Head 配置 bootstrap。PR 始终不从 Head 取配置。 |
 
 生成配置是 **AI 候选，未经人工审核**，默认不写入仓库，随 Artifact 保留；建议查看 `GENERATED.md` 后把认可的版本提交为 `.sandboxreview/`，后续就使用固定受信配置。
 
 没有 `.sandboxreview` 时，生成与预检都需要 `DEEPSEEK_API_KEY`，即使 `review-mode: fixed` 也一样。
 
-生成预检失败时，prepare job 直接报 `generation preflight failed` 并列出失败原因与修复建议，**不会进入 review，也不会产生 `required_gap` 验收报告**。预检/修复是尽力而为：缺少依赖清单、数据库或环境说明的复杂项目仍可能失败，需要在仓库中补充 `.sandboxreview`。
+预检最多尝试两轮修复，允许调整安装、启动、定位和等待方式，保留原始输入和预期。若两份 Base 稳定复现同一历史错误，仍会进入正式比较。若无法完成校验，prepare 会报 `generated config failed Base preflight`，并在运行摘要给出原因和建议。此时不会进入 review。
 
 - 详细输入、权限、发布行为、`GENERATED.md`、安全边界与已验证记录：[docs/github-action.md](docs/github-action.md)
 - Action 的固定套件配置与本地项目相同；区别是配置放在消费者仓库的 `.sandboxreview/`，`repository` 由 Action 自动改写。
 
 ### Action 产物与通知
 
-- Artifact：`sandboxreview-<run_id>-<run_attempt>`（`review.html`、`summary.md`、`report.json`、两侧证据/截图）
+- 默认上传 `sandboxreview-<run_id>-<run_attempt>`，包含回放、摘要、JSON 与两侧证据。设置 `upload-reports: 'false'` 可跳过报告附件，保留运行摘要和门禁状态。
 - 生成配置 Artifact：`sandboxreview-generated-config-<run_id>-<run_attempt>`（`project.json`、`tests/browser.json`、`GENERATED.md`）
-- PR 评论：模板默认 `always`；同一项目、同一 PR 重跑会更新原评论
-- commit comment：失败时发布；同一提交重跑会更新原评论
+- PR 评论：模板默认 `always`；同一 Head 重跑更新原评论，切换 Head 后清理旧的机器人摘要，过期运行不能覆盖新结果
+- commit comment：失败时发布；同一提交重跑会更新原评论。正式审查取消、报告缺失或提交不匹配时，发布步骤若能执行，会标为未完成
 - commit status：context 为 `sandboxreview/<project-id>`；失败时链接详情，成功时链接 run 或 PR 评论
 - 只读 fork PR 与草稿跳过；发布失败只产生 warning，不改变验收结论
 
@@ -193,19 +195,21 @@ flowchart TD
     F --> G["报告与回放<br/>review.html · JSON · PR/commit · Artifacts"]
 ```
 
-- **固定用例**：`compare` / `push-check` 在两个沙箱里执行同一套 `suite`；用例和步骤有稳定 ID，断言按 ID 对齐。
-- **AI 视觉验收（本地）**：没有固定套件时，模型结合项目说明、静态发现、截图、DOM、请求和控制台信息规划并逐步操作浏览器；每轮都要有新证据，若页面可见结果与只读结果都没变化，会等待 2.5 秒后再次取证。
+- **固定用例**按 ID 对齐两侧断言。接口断言只采信当前操作后发起的请求，同一响应的多个字段一起核对。点击后没有发出目标请求时，旧响应即使延迟到达也不能证明成功。
+- **AI 视觉验收（本地）**结合项目说明、静态发现、截图、DOM 和接口响应规划操作。纠偏后保留旧截图供回放，改用新截图复验。若步数耗尽、来不及复验，该项标记为未完成。
 - **静态审查与动态验收互相独立**：静态意见需通过引用核验，候选被拒会形成覆盖缺口；动态回归由断言与证据直接成立，不被静态超时掩盖。
-- **GitHub 事件**：Push 比较 `before` / `after`；PR 的 `opened`、`reopened`、`synchronize`、`ready_for_review` 走固定套件 `compare`。详细流程见 [workflow](docs/workflow.md)。
+- **GitHub 事件**中，Push 比较 `before` 与 `after`，PR 比较 Base 与 Head。Action 模板默认对两类事件运行 `push-check`，本地 Webhook 的 PR 入口运行 `compare`。详见[工作流](docs/workflow.md)。
 
 ## 报告与门禁
 
-| 默认判定 | CLI 退出码 | GitHub conclusion |
-| --- | :---: | --- |
-| 全部通过或原有失败已恢复 | `0` | `success` |
-| 仅有未恶化的历史错误、选测缺口或待核实意见 | `0` | `neutral` |
-| 新增回归或原有失败的业务结果发生变化 | `1` | `failure` |
-| 仅因必测缺失、输入不可比或必要证据不足而阻断 | `2` | `failure` |
+| 默认判定 | CLI 退出码 | GitHub App Check | Action 提交状态 |
+| --- | :---: | --- | --- |
+| 全部通过或原有失败已恢复 | `0` | `success` | `success` |
+| 仅有未恶化的历史错误、选测缺口或待核实意见 | `0` | `neutral` | `success`，附警告 |
+| 新增回归或原有失败的业务结果发生变化 | `1` | `failure` | `failure` |
+| 仅因必测缺失、输入不可比或必要证据不足而阻断 | `2` | `failure` | `failure` |
+
+Action 发布前会核对实际提交、执行结果与报告门禁。正式审查中断、报告缺失或提交不匹配时，若发布步骤仍可执行，提交状态为 `error`。
 
 - `gate.reasons` 记录每个阻断/警告原因；`coverage` 区分必测与选测缺口；`report.json` 同时保留用例计数和断言计数。
 - 退出码 `0` 可能带警告；请结合 `gate.reasons`、`coverage` 和 `assertion_counts` 阅读，不要只看绿色。
@@ -246,7 +250,7 @@ flowchart TD
 
 - **本地双版本固定套件**：Attention-helper 5 个用例、46 条断言。停止计时器回归被 `timer_reset` 检出（Base `25:00` → Head `24:58`）；暂停后继续倒计时的回归因缺少限时采样而**漏报**，已知缺口保留在 [试点记录](docs/pilots/attention-helper/README.md)。因此 `passed` 不能视为所有行为都已验证。
 - **GitHub Action 的固定套件门禁**：在 Attention-helper 上，错误 PR #4 被 `timer_reset` 阻断，修复 PR #5 通过；PR 评论、commit comment、commit status 均正常工作（详见 [docs/github-action.md](docs/github-action.md#已验证)）。
-- **配置自动生成与预检**：已验证无 `.sandboxreview` 时的 Base 文档生成、Base=Head 沙箱预检、日志反馈自动修复与失败即止；同时验证了生成配置在复杂应用上仍可能因缺少依赖/数据库 setup 而失败，此时不会进入 review 或产生 `required_gap` 验收报告。
+- **配置自动生成与预检**　先用 Base 文档生成候选用例，只用 Base 校验运行环境和断言的可执行性。稳定复现的历史错误留给正式审查。预检无法完成时会给出失败原因。
 - **Self-hosting**：本仓库的 [自检工作流](.github/workflows/sandboxreview.yml) 首次 [run 51288139148](https://github.com/PlutoNebula/SandboxReview/actions/runs/51288139148) 通过：首次提交配置使用 Head 配置 bootstrap；静态 `success`（3 条 `unverified_findings` warning），双版本动态 `passed`（2 用例 / 5 断言），commit status `sandboxreview/sandboxreview` 为 `success`。
 
 ### 当前边界

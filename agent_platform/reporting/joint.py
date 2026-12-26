@@ -34,12 +34,17 @@ def publish_summary(directory, combined, app, *, refresh=None):
     for label, group in (("必测或执行缺口", "missing"), ("补充缺口", "optional_missing")):
         if coverage[group]:
             lines.extend(["", f"{label} · " + "、".join(map(cell, coverage[group]))])
-    model = refresh or combined["ai_summary"]
-    for label, key in (("AI 修复与补验建议", "priorities"), ("AI 提示的限制", "limitations")):
+    model = refresh if refresh is not None else combined["ai_summary"]
+    generated = refresh is not None or model.get("status") == "generated"
+    if model.get("summary"):
+        title = "AI 概述" if generated else "程序摘要"
+        lines.extend(["", f"## {title}", "", cell(model["summary"])])
+    for label, key in (("AI 观察结果", "observations"), ("AI 修复与补验建议", "priorities"),
+                       ("AI 提示的限制", "limitations")):
         if model.get(key):
             lines.extend(["", f"## {label}", ""] + [f"- {cell(s)}" for s in model[key]])
     links = (("交互回放", "review.html"), ("原始证据", "single/evidence.json"), ("静态审查", "static.json"),
              ("动态报告", "report.json"), ("动态摘要", "summary.md"), ("联合判定", "combined.json"))
     lines.extend(["", " · ".join(f"[{title}](./{path})" for title, path in links if (directory / path).is_file()), ""])
-    return publish(directory / "combined.md", "\n".join(lines), model.get("model", "fallback") if refresh or model.get("status") == "generated" else "fallback",
-                   protect_latest=refresh is not None)
+    mode = model.get("model", "fallback") if generated else "fallback"
+    return publish(directory / "combined.md", "\n".join(lines), mode, protect_latest=refresh is not None)

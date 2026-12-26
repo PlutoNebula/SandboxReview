@@ -98,6 +98,7 @@ RECOVER = DECIDE + """
 现在执行纠偏。recovery 是未解决的证据缺口及尝试记录，旧观察只供排除无效路径。先对照当前截图和
 regions 判断是否在正确区域。目标控件不在当前布局时换宽屏，观察新增入口，尝试悬停、关闭遮挡或返回。
 保持已取得的结果，不要重复提交或重放副作用。只在确有异步进展时等待。发现新的证据后才再次 verify。
+纠偏后为最新画面预留一次 verify。remaining 为 1 且已取得新证据时立即核验，旧截图不能证明纠偏后的结果。
 note 简述缺口和改用的路径。替代入口也用尽才能 blocked，并说明仍缺什么。"""
 
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=240)]
